@@ -98,7 +98,7 @@
     "/api/catalog/trending": { "get": { "summary": "Trending titles", "parameters": [
       { "name": "mediaType", "in": "query", "schema": { "type": "string", "default": "all" } },
       { "name": "timeWindow", "in": "query", "schema": { "type": "string", "enum": ["day", "week"], "default": "week" } },
-      { "name": "provider", "in": "query", "schema": { "type": "string", "default": "tmdb" } },
+      { "name": "provider", "in": "query", "schema": { "type": "string" } },
       { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } }
     ], "responses": { "200": { "description": "TitlePage", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TitlePage" } } } } } } },
     "/api/catalog/discover": { "get": { "summary": "Discover/filter catalog", "parameters": [

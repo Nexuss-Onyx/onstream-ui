@@ -8,8 +8,8 @@ This document is the implementation handoff for the backend. **UI is out of scop
 client (your UI / external agent)
    -> MoviesPro REST API (Express, /api/*)
         -> cache (TTL + single-flight)
-        -> provider: tmdb            (metadata: discover/search/detail/recs/genres/images)
-        -> provider: authorized-upstream (generic, config-driven: catalog + play-info/resource/captions)
+        -> provider: authorized-upstream (Aoneroom-compatible, no-TMDB: bootstrap + catalog + play-info/resource/captions)
+        -> provider: tmdb            (optional alternate metadata: discover/search/detail/recs/genres/images)
         -> engine: ranker            (prefer HLS, target quality, provider health)
         -> engine: subtitles         (SRT->VTT, allowlisted fetch)
         -> engine: downloads/proxy   (HTTP Range passthrough, host allowlist)
@@ -98,7 +98,7 @@ OnStream does **not** use TMDB for its catalog/playback (see `docs/ONSTREAM_BOOT
 
 | OnStream client concept | MoviesPro wiring |
 |---|---|
-| Aoneroom `wefeed-mobile-bff` catalog/detail/search/rec/trending | TMDB provider covers the same product functions (discover/search/detail/recs/photos). An authorized operator may also point the generic upstream at an authorized `wefeed-mobile-bff`-compatible endpoint via path templates. |
+| Aoneroom `wefeed-mobile-bff` catalog/detail/search/rec/trending | The authorized upstream provider covers the same product functions with OnStream-compatible paths/methods (no TMDB needed). The optional TMDB provider is an alternate catalog source when an operator prefers it. |
 | `x-tr-signature` = `<ts>|2|HmacMD5hex(METHOD\npath)` + `host=moviebox.ph` | `UPSTREAM_SIGNING_ALGORITHM=hmac-md5`, `UPSTREAM_SIGNING_FORMAT=ts|2|hmac`, `UPSTREAM_HOST_PARAM=host`, `UPSTREAM_HOST_VALUE=moviebox.ph` (supply your own authorized secret) |
 | `play-info[/v2]` + `resource` -> stream URLs (HLS/DASH/MP4) | `UPSTREAM_PATH_PLAY_INFO` / `UPSTREAM_PATH_RESOURCE` -> `streams.resolve` normalizes + ranks (HLS preferred, quality-targeted, health-weighted, deduped) |
 | Captions (`get-stream-captions`/`get-ext-captions`/`get-local-captions`, `SubtitleDto`) | `UPSTREAM_PATH_CAPTIONS` -> `/api/subtitles` normalized to `{url,language,label,format,delayMs,headers}`; `/api/subtitles/convert` normalizes SRT->WebVTT |

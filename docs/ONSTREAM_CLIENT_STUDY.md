@@ -19,7 +19,7 @@ All under `/wefeed-mobile-bff/` (CONFIRMED from decompiled `AB.me`, `AB.t01`, `A
 - `POST /wefeed-mobile-bff/subject-api/daily-movie-rec` `{page}`
 - `POST /wefeed-mobile-bff/subject-api/trending/v2`
 - `POST /wefeed-mobile-bff/subject-api/list`
-- `GET /wefeed-mobile-bff/subject-api/search/v2`, `search/suggest`, `search-rank/v2`
+- `POST /wefeed-mobile-bff/subject-api/search/v2`, `GET /search/suggest`, `GET /search-rank/v2`
 - `GET /wefeed-mobile-bff/subject-api/bottom-tab`, `tab-operating` (bootstrap/session)
 - `GET /wefeed-mobile-bff/sniff/config`
 
