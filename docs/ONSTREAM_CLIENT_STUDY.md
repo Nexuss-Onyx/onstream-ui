@@ -45,9 +45,10 @@ All under `/wefeed-mobile-bff/` (CONFIRMED from decompiled `AB.me`, `AB.t01`, `A
 - Input identity: `new_ref {type: movie|tv|anime, tmdb}` (preferred) or legacy `ref`.
 - Output: streams (url, type hls/dash/mp4, quality, headers) + optional subtitles + drm fields.
 
-## 6) What MoviesPro implements
-- A real metadata layer (TMDB) for discover/search/details/photos/recommendations.
-- A config-driven MovieBox provider adapter (only active when authorized creds supplied).
-- A local resolver engine that can load/execute compatible resolver JS modules through a Node bridge (for research/testing with resolvers you supply).
-- A unified stream-selection/ranking layer (prefer HLS, higher resolution, healthy CDN).
-- A web UI: discover, search, detail, player, download links, subtitle listing.
+## 6) What MoviesPro implements (backend only)
+- A config-driven **Aoneroom-compatible** upstream provider so MoviesPro can run **without TMDB**, mirroring OnStream's own bootstrap (`/api/bootstrap` → tabs + `/v2/client-config`, `bottom-tab`, `tab-operating`, `manifest`) and signed `wefeed-mobile-bff` catalog/play-info/resource/caption calls when authorized credentials are supplied.
+- An optional TMDB metadata provider (official API) as an alternate catalog source when an operator prefers it.
+- A unified stream-selection/ranking layer (prefer HLS, higher resolution, healthy CDN), subtitle normalization/conversion, Range proxy and download jobs.
+- No UI (design is handled separately). No bundled gateway secrets or scraper/resolver execution.
+
+See `docs/ONSTREAM_BOOTSTRAP_NO_TMDB.md` for the exact cold-start chain and evidence.

@@ -3,7 +3,7 @@ import { config, publicConfig } from '../config.js';
 import { createCache } from '../utils/cache.js';
 import { badRequest } from '../errors.js';
 import { authMiddleware, issueToken, verifyToken } from '../auth/jwt.js';
-import { catalogProviders, getProvider, providerInventory } from '../providers/index.js';
+import { catalogProviders, getProvider, providerInventory, upstreamProvider } from '../providers/index.js';
 import { resolveStreams, resolveSubtitles, healthSnapshot } from '../engine/streams.js';
 import { fetchSubtitle } from '../engine/subtitles.js';
 import { createJob, getJob, listJobs, pipeMedia, setJobStatus, validateHttpMethod } from '../engine/downloads.js';
@@ -12,6 +12,7 @@ const cache = createCache({ ttlSeconds: config.cacheTtlSeconds, max: config.cach
 const router = express.Router();
 
 const cached = (key, fn) => cache.getOrSet(key, config.cacheTtlSeconds * 1000, fn).then((r) => r.value);
+const pickProvider = (id) => (id ? getProvider(id) : catalogProviders()[0]) || catalogProviders()[0];
 const positiveInt = (v, fallback, max = 500) => {
   const n = Number.parseInt(v, 10);
   return Number.isFinite(n) && n > 0 ? Math.min(n, max) : fallback;
@@ -39,11 +40,21 @@ router.get('/providers', (req, res) => res.json({
   downloadAllowedHosts: config.downloadAllowedHosts,
 }));
 
+// OnStream-style bootstrap: client-config + tabs + bottom-tab/tab-operating/manifest
+router.get('/bootstrap', async (req, res, next) => {
+  try {
+    if (!upstreamProvider.ready()) {
+      throw providerNotConfigured('bootstrap', 'Set UPSTREAM_ENABLED=true and UPSTREAM_BASE_URLS in server/.env');
+    }
+    res.json(await cached('bootstrap', () => upstreamProvider.bootstrap()));
+  } catch (e) { next(e); }
+});
+
 // --- Catalog: discover & trending ---
 router.get('/catalog/trending', async (req, res, next) => {
   try {
-    const { mediaType = 'all', timeWindow = 'week', provider = 'tmdb' } = req.query;
-    const p = getProvider(provider) || catalogProviders()[0];
+    const { mediaType = 'all', timeWindow = 'week', provider } = req.query;
+    const p = pickProvider(provider);
     if (!p || !p.trending) throw badRequest('No configured provider supports trending');
     const page = positiveInt(req.query.page, 1);
     const data = await cached(`trending:${p.id}:${mediaType}:${timeWindow}:${page}`,
@@ -54,8 +65,8 @@ router.get('/catalog/trending', async (req, res, next) => {
 
 router.get('/catalog/discover', async (req, res, next) => {
   try {
-    const { mediaType = 'movie', provider = 'tmdb', sortBy, genreId, year, withRating } = req.query;
-    const p = getProvider(provider) || catalogProviders()[0];
+    const { mediaType = 'movie', provider, sortBy, genreId, year, withRating } = req.query;
+    const p = pickProvider(provider);
     if (!p || !p.discover) throw badRequest('No configured provider supports discover');
     const page = positiveInt(req.query.page, 1);
     const data = await cached(`discover:${p.id}:${mediaType}:${sortBy}:${genreId}:${year}:${withRating}:${page}`,
@@ -66,9 +77,9 @@ router.get('/catalog/discover', async (req, res, next) => {
 
 router.get('/catalog/search', async (req, res, next) => {
   try {
-    const { query, mediaType = 'multi', provider = 'tmdb' } = req.query;
+    const { query, mediaType = 'multi', provider } = req.query;
     if (!query || !String(query).trim()) throw badRequest('query is required');
-    const p = getProvider(provider) || catalogProviders()[0];
+    const p = pickProvider(provider);
     if (!p || !p.search) throw badRequest('No configured provider supports search');
     const page = positiveInt(req.query.page, 1);
     const data = await cached(`search:${p.id}:${mediaType}:${String(query).toLowerCase()}:${page}`,
@@ -80,8 +91,8 @@ router.get('/catalog/search', async (req, res, next) => {
 router.get('/catalog/detail/:id', async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { mediaType = 'movie', provider = 'tmdb' } = req.query;
-    const p = getProvider(provider) || catalogProviders()[0];
+    const { mediaType = 'movie', provider } = req.query;
+    const p = pickProvider(provider);
     if (!p || !p.detail) throw badRequest('No configured provider supports detail');
     const data = await cached(`detail:${p.id}:${mediaType}:${id}`, () => p.detail({ id, mediaType }));
     res.json(data);
@@ -91,12 +102,32 @@ router.get('/catalog/detail/:id', async (req, res, next) => {
 router.get('/catalog/recommendations/:id', async (req, res, next) => {
   try {
     const { id } = req.params;
-    const { mediaType = 'movie', provider = 'tmdb' } = req.query;
-    const p = getProvider(provider) || catalogProviders()[0];
+    const { mediaType = 'movie', provider } = req.query;
+    const p = pickProvider(provider);
     if (!p || !p.recommendations) throw badRequest('No configured provider supports recommendations');
     const page = positiveInt(req.query.page, 1);
     const data = await cached(`recs:${p.id}:${mediaType}:${id}:${page}`, () => p.recommendations({ id, mediaType, page }));
     res.json(data);
+  } catch (e) { next(e); }
+});
+
+router.get('/catalog/suggest', async (req, res, next) => {
+  try {
+    const { keyword, limit = 10 } = req.query;
+    if (!keyword) throw badRequest('keyword is required');
+    if (!upstreamProvider.ready() || !config.upstream.catalogPaths.suggest) {
+      throw providerNotConfigured('suggest', 'Set UPSTREAM_PATH_SUGGEST in server/.env');
+    }
+    res.json(await cached(`suggest:${keyword}:${limit}`, () => upstreamProvider.suggest({ keyword, limit })));
+  } catch (e) { next(e); }
+});
+
+router.get('/catalog/season-info/:id', async (req, res, next) => {
+  try {
+    if (!upstreamProvider.ready() || !config.upstream.catalogPaths.seasonInfo) {
+      throw providerNotConfigured('season-info', 'Set UPSTREAM_PATH_SEASON_INFO in server/.env');
+    }
+    res.json(await cached(`season:${req.params.id}`, () => upstreamProvider.seasonInfo({ id: req.params.id })));
   } catch (e) { next(e); }
 });
 

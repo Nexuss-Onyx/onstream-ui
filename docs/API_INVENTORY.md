@@ -49,9 +49,17 @@ All under `/wefeed-mobile-bff/` (Aoneroom). `host=moviebox.ph` used by subject-a
 | POST | `/wefeed-mobile-bff/subject-api/daily-movie-rec` | Daily movie recommendations | body `DailyMovieRecommendationRequestDto(page)` | `AB_t01.java:3223`, `AB_kK` |
 | POST | `/wefeed-mobile-bff/subject-api/trending/v2` | Trending | (POST) | `AB_t01.java:1610` |
 | POST | `/wefeed-mobile-bff/subject-api/list` | Category/listing | (POST) | `AB_me.java:2321` |
-| GET | `/wefeed-mobile-bff/subject-api/search/v2` | Search | query params | `AB_t01.java:2798` |
-| GET | `/wefeed-mobile-bff/subject-api/search/suggest` | Search suggest | query | `AB_t01.java:3010` |
-| GET | `/wefeed-mobile-bff/subject-api/search-rank/v2` | Search rank | — | `AB_t01.java:713` |
+| POST | `/wefeed-mobile-bff/subject-api/search/v2` | Search | `host=moviebox.ph` query + body DTO `AB.Zx0` | `AB_t01.java:2798` |
+| GET | `/wefeed-mobile-bff/subject-api/search/suggest` | Search suggest | `host, keyword, limit` | `AB_t01.java:3010` |
+| GET | `/wefeed-mobile-bff/subject-api/search-rank/v2` | Search rank | `everyoneSearch=1&room=1` | `AB_t01.java:713` |
+| POST | `/wefeed-mobile-bff/subject-api/genre-top` | Genre top | body DTO `AB.Pi0` | `AB_t01.java:3658` |
+| GET | `/wefeed-mobile-bff/tab/ranking-list` | Ranking list | tab params | `AB_t01.java:4713` |
+| GET | `/wefeed-mobile-bff/subject-api/filter-items` | Filter items | `host, tabId, filterItemVer=v3` | `AB_me.java:3237` |
+| GET | `/wefeed-mobile-bff/subject-api/staff-subject-list` | Staff filmography | `host, staffId` | `AB_t01.java:1050` |
+| GET | `/wefeed-mobile-bff/subject-api/staff-info` | Staff info | `staffId, host` | `AB_t01.java:1123` |
+| GET | `/wefeed-mobile-bff/subject-api/season-info` | Season/episode info | `subjectId, host` | `AB_rZ0.java:50` |
+| GET | `/wefeed-mobile-bff/playlist/content`, `/post/get`, `/post/list/immersive/v2` | Playlists/community posts | — | `AB_t01.java:4293,4559,4612` |
+| GET/POST | `/wefeed-mobile-bff/shorts/mini-list`, `/shorts/get-info`, `/shorts/most-trending` | ShortTV | `subjectId, host, ...` | `AB_t01.java:828,883,946` |
 | GET | `/wefeed-mobile-bff/subject-api/bottom-tab` | Bootstrap/tab config | — | `AB_t01.java:1552` |
 | GET | `/wefeed-mobile-bff/tab-operating` | Bootstrap/session operating config | — | `AB_t01.java`, `AB_gu` allowlist |
 | GET | `/wefeed-mobile-bff/sniff/config` | Sniff/resource config | — | `AB_me.java:3329` |

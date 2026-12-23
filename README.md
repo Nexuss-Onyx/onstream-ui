@@ -14,8 +14,9 @@ High-performance, provider-agnostic **movie backend** (catalog + search + stream
   - range-capable media proxy (fast seeking/parallel/resume)
   - download job creation + range-capable file transfer
 - Provider-agnostic engine:
-  - `tmdb` metadata provider (official TMDB API; you supply your own key)
-  - generic **authorized upstream** adapter (config-driven; wire any catalog/playback API you are licensed/authorized to use) — **no third-party secrets bundled**
+  - generic **authorized upstream** adapter (config-driven; pre-filled with OnStream-compatible Aoneroom `wefeed-mobile-bff` paths so it works **without TMDB**, like OnStream itself) — **no third-party secrets bundled**
+  - optional `tmdb` metadata provider (official TMDB API; bring your own key)
+  - `/api/bootstrap` mirrors OnStream's startup chain (tab layout + client-config/bottom-tab/tab-operating/manifest, secrets redacted)
 - Performance/reliability: TTL cache + single-flight dedupe, base-URL failover, bounded retries/timeouts, deterministic stream ranking, host allowlists for proxy/download.
 - MoviesPro-native auth (optional HS256 JWT) for protecting playback/proxy/download endpoints. **This is not OnStream client impersonation.**
 
@@ -29,7 +30,7 @@ High-performance, provider-agnostic **movie backend** (catalog + search + stream
 
 ```bash
 cd server
-cp .env.example .env   # set TMDB_API_KEY at minimum
+cp .env.example .env   # either set TMDB_API_KEY, or configure UPSTREAM_* (no TMDB needed)
 npm install
 npm run dev
 # http://localhost:8787/api/health
@@ -44,13 +45,14 @@ npm test   # smoke test: end-to-end wiring against a local mock upstream
 
 ## Key env (`server/.env.example`)
 
-- `TMDB_API_KEY` – enables real discover/search/detail/photos/recommendations.
+- `TMDB_API_KEY` – optional alternate catalog (real discover/search/detail/photos/recommendations); set `TMDB_ENABLED=false` to run OnStream-style with no TMDB.
 - `AUTH_SECRET` – enables MoviesPro JWT auth (`POST /api/auth/token`).
 - `UPSTREAM_*` – config-driven authorized upstream (base URLs, optional bearer/api-key/signing, path templates for play-info/resource/captions). See `docs/BACKEND_WIRING.md`.
 - `PROXY_ALLOWED_HOSTS` / `DOWNLOAD_ALLOWED_HOSTS` – restrict proxy/download to hosts you are authorized to access (empty = no restriction; set explicitly in production).
 
 ## Docs (end-to-end)
 
+- `docs/ONSTREAM_BOOTSTRAP_NO_TMDB.md` – **why OnStream needs no TMDB config** + exact cold-start/bootstrap chain (evidence-backed).
 - `docs/ONSTREAM_CLIENT_STUDY.md` – how the real OnStream client works (from RE evidence).
 - `docs/API_INVENTORY.md` – extracted OnStream client API/source inventory (evidence-backed).
 - `docs/BACKEND_WIRING.md` – backend architecture, config, API contract, provider wiring, auth/stream/subtitle/download flows.

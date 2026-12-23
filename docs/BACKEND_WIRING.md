@@ -40,11 +40,14 @@ All responses JSON unless noted. Errors: `{ "error": { "code", "message", "detai
 | POST | `/api/auth/token` | no (requires `AUTH_SECRET` configured) | issue MoviesPro JWT |
 | GET | `/api/auth/verify` | bearer | verify JWT |
 | GET | `/api/providers` | no | provider inventory + health + allowlists |
+| GET | `/api/bootstrap` | no | OnStream-style startup: tabs + client-config/bottom-tab/tab-operating/manifest (secrets redacted) |
 | GET | `/api/catalog/trending` | no | trending (`mediaType`, `timeWindow`, `provider`, `page`) |
 | GET | `/api/catalog/discover` | no | discover/filter (`mediaType,sortBy,genreId,year,withRating,page`) |
 | GET | `/api/catalog/search` | no | search (`query` required, `mediaType,page`) |
 | GET | `/api/catalog/detail/:id` | no | detail (+videos/images/credits/recommendations/similar) |
 | GET | `/api/catalog/recommendations/:id` | no | recommendations |
+| GET | `/api/catalog/suggest` | no | upstream search suggest (`keyword`, `limit`) |
+| GET | `/api/catalog/season-info/:id` | no | upstream season info |
 | GET | `/api/catalog/genres` | no | genre list |
 | GET | `/api/streams/resolve` | bearer* | ranked stream candidates (`id,provider,season,episode,quality,purpose`) |
 | GET | `/api/subtitles` | bearer* | subtitle tracks (`id,streamId,resourceId,season,episode`) |
@@ -76,8 +79,18 @@ Authorized upstream (catalog+playback, config-driven):
 - `UPSTREAM_HOST_PARAM` / `UPSTREAM_HOST_VALUE` – optional host selector (OnStream-style: `host=moviebox.ph`)
 - auth: `UPSTREAM_BEARER_TOKEN` OR `UPSTREAM_API_KEY_HEADER`+`UPSTREAM_API_KEY_VALUE`
 - signing (generic): `UPSTREAM_SIGNING_ALGORITHM=none|hmac-md5|hmac-sha256`, `UPSTREAM_SIGNING_SECRET`, `UPSTREAM_SIGNING_HEADER` (default `x-tr-signature`), `UPSTREAM_SIGNING_FORMAT=ts|2|hmac` (emits `<ms>|2|<hex>` of `UPPER(METHOD)\n<path>`)
+- methods per operation: `UPSTREAM_METHOD_DISCOVER|TRENDING|SEARCH|DETAIL|RECOMMENDATIONS|PLAY_INFO|RESOURCE|CAPTIONS` (`GET` or `POST`; POST serializes extra vars as JSON body, matching Aoneroom)
+- bootstrap: `UPSTREAM_RUNTIME_CONFIG_URL`, `UPSTREAM_TABS_FILE` (defaults to bundled `server/assets/appTab.json`), `UPSTREAM_PATH_CLIENT_CONFIG|BOTTOM_TAB|TAB_OPERATING|MANIFEST`
 - path templates (placeholders `{id} {query} {page} {season} {episode} {streamId} {resourceId} {resolution}`):
-  `UPSTREAM_PATH_DISCOVER|SEARCH|DETAIL|RECOMMENDATIONS|PLAY_INFO|RESOURCE|CAPTIONS`
+  `UPSTREAM_PATH_DISCOVER|TRENDING|SEARCH|SUGGEST|DETAIL|SEASON_INFO|RECOMMENDATIONS|PLAY_INFO|RESOURCE|CAPTIONS` (pre-filled with OnStream-compatible Aoneroom paths in `.env.example`)
+
+### No-TMDB (OnStream-style) profile
+OnStream does **not** use TMDB for its catalog/playback (see `docs/ONSTREAM_BOOTSTRAP_NO_TMDB.md`). To mirror that:
+1. Set `TMDB_ENABLED=false` (no TMDB key needed).
+2. Set `UPSTREAM_ENABLED=true`, `UPSTREAM_BASE_URLS`, `UPSTREAM_HOST_PARAM=host`, `UPSTREAM_HOST_VALUE=moviebox.ph`, `UPSTREAM_SIGNING_ALGORITHM=hmac-md5`, `UPSTREAM_SIGNING_FORMAT=ts|2|hmac`, and supply your **authorized** runtime `UPSTREAM_SIGNING_SECRET` (or bearer token).
+3. Keep the pre-filled `/wefeed-mobile-bff/...` path templates and POST method settings from `.env.example`.
+4. Call `GET /api/bootstrap` on startup (tab layout + control plane), then `/api/catalog/*`, `/api/streams/resolve`, `/api/subtitles`.
+5. `TMDB_ENABLED=false` + `UPSTREAM_ENABLED=true` is covered by `server/test/aoneroom.test.js`.
 
 ## 4) How OnStream concepts map to this backend
 

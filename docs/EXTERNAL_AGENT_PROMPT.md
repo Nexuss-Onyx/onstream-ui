@@ -11,15 +11,16 @@ You are working in `/home/nexuss0781/Desktop/Nex/MoviesPro`. The backend API, pr
 ### Read first (source of truth)
 1. `README.md`
 2. `docs/BACKEND_WIRING.md` (API contract, config, flows)
-3. `docs/API_INVENTORY.md` (OnStream client API inventory, evidence-backed)
-4. `docs/ONSTREAM_CLIENT_STUDY.md` (how OnStream works)
+3. `docs/ONSTREAM_BOOTSTRAP_NO_TMDB.md` (**important: OnStream needs no TMDB config; bootstrap chain**)
+4. `docs/API_INVENTORY.md` (OnStream client API inventory, evidence-backed)
+5. `docs/ONSTREAM_CLIENT_STUDY.md` (how OnStream works)
 5. `openapi.json` (machine-readable contract)
 6. `server/.env.example`
 7. OnStream RE evidence (read-only context): `../onstream-rev/reports/FINAL_RE_REPORT.md`, `METADATA_PLATFORM_FINDINGS.md`, `STREAMING_AND_SUBTITLE_FINDINGS.md`, `RESOLVER_PROVIDERS.md`, `CRYPTO_LAYERS.md`
 
 ### What is already done
 - Express backend (`server/src/`) with: `/api/health`, `/api/config`, `/api/providers`, `/api/catalog/{trending,discover,search,detail/:id,recommendations/:id,genres}`, `/api/streams/resolve`, `/api/subtitles`, `/api/subtitles/convert`, `/api/media/proxy` (Range), `/api/downloads(+/:id/:id/file)`, `/api/auth/token|verify`.
-- TMDB metadata provider (real) + generic authorized-upstream adapter (config-driven, supports bearer/api-key and generic HMAC signing incl. `ts|2|hmac-md5` form; base-URL failover). No secrets bundled.
+- Generic authorized-upstream adapter (config-driven, pre-filled with OnStream-compatible Aoneroom paths + POST methods + `ts|2|hmac-md5` signing + `host=moviebox.ph` selector; base-URL failover) so it can run **without TMDB**, plus `/api/bootstrap` (tabs + client-config/bottom-tab/tab-operating/manifest with secrets redacted). Optional TMDB provider is also available. No secrets bundled.
 - Stream ranking (HLS>dash>mp4, quality target, health), subtitle normalization (SRT->VTT), Range-capable proxy/download, TTL cache + single-flight, host allowlists.
 - Smoke test passes: `cd server && npm test` (mocked upstream, covers catalog/search/detail/recs/genres/streams/subtitles/proxy-range/download/auth).
 

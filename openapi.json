@@ -94,6 +94,7 @@
     },
     "/api/auth/verify": { "get": { "summary": "Verify MoviesPro JWT", "security": [{ "BearerAuth": [] }], "responses": { "200": { "description": "Valid" }, "401": { "description": "Invalid" } } } },
     "/api/providers": { "get": { "summary": "Provider inventory, readiness, health and host allowlists", "responses": { "200": { "description": "OK" } } } },
+    "/api/bootstrap": { "get": { "summary": "OnStream-style startup: tabs + optional client-config/bottom-tab/tab-operating/manifest (secrets redacted)", "responses": { "200": { "description": "Bootstrap payload" }, "503": { "description": "Upstream not configured" } } } },
     "/api/catalog/trending": { "get": { "summary": "Trending titles", "parameters": [
       { "name": "mediaType", "in": "query", "schema": { "type": "string", "default": "all" } },
       { "name": "timeWindow", "in": "query", "schema": { "type": "string", "enum": ["day", "week"], "default": "week" } },
@@ -126,6 +127,8 @@
       { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } }
     ], "responses": { "200": { "description": "TitlePage" } } } },
     "/api/catalog/genres": { "get": { "summary": "Genre list", "parameters": [{ "name": "mediaType", "in": "query", "schema": { "type": "string", "default": "movie" } }], "responses": { "200": { "description": "Genres" } } } },
+    "/api/catalog/suggest": { "get": { "summary": "Upstream search suggestions", "parameters": [{ "name": "keyword", "in": "query", "required": true, "schema": { "type": "string" } }, { "name": "limit", "in": "query", "schema": { "type": "integer", "default": 10 } }], "responses": { "200": { "description": "Suggestions" }, "503": { "description": "Suggest path not configured" } } } },
+    "/api/catalog/season-info/{id}": { "get": { "summary": "Upstream season info", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Season info" }, "503": { "description": "Season-info path not configured" } } } },
     "/api/streams/resolve": { "get": { "summary": "Resolve ranked playback streams", "security": [{ "BearerAuth": [] }], "parameters": [
       { "name": "id", "in": "query", "required": true, "schema": { "type": "string" } },
       { "name": "provider", "in": "query", "schema": { "type": "string" } },
