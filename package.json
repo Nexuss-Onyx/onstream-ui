@@ -1,0 +1,13 @@
+{
+  "name": "moviespro",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MoviesPro - OnStream-inspired movie discovery/search/stream/download engine",
+  "type": "module",
+  "workspaces": ["server"],
+  "scripts": {
+    "dev": "npm --workspace server run dev",
+    "start": "npm --workspace server run start",
+    "check": "node --check server/src/index.js"
+  }
+}

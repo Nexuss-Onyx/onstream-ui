@@ -1,0 +1,156 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "MoviesPro Backend API",
+    "version": "1.0.0",
+    "description": "High-performance, provider-agnostic movie catalog, playback resolution, subtitle and download backend. See docs/ for OnStream client API study and provider wiring."
+  },
+  "servers": [{ "url": "http://localhost:8787" }],
+  "components": {
+    "securitySchemes": {
+      "BearerAuth": { "type": "http", "scheme": "bearer", "bearerFormat": "JWT" }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": { "type": "string" },
+              "message": { "type": "string" },
+              "details": { "type": "object", "additionalProperties": true }
+            },
+            "required": ["code", "message"]
+          }
+        }
+      },
+      "Title": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string" },
+          "source": { "type": "string" },
+          "type": { "type": "string", "enum": ["movie", "tv"] },
+          "title": { "type": "string" },
+          "overview": { "type": ["string", "null"] },
+          "releaseDate": { "type": ["string", "null"] },
+          "rating": { "type": "number" },
+          "popularity": { "type": "number" },
+          "poster": { "type": ["string", "null"] },
+          "backdrop": { "type": ["string", "null"] },
+          "genres": { "type": "array", "items": { "type": "string" } },
+          "runtime": { "type": ["integer", "null"] },
+          "externalIds": { "type": "object", "properties": { "tmdb": { "type": ["integer", "null"] }, "imdb": { "type": ["string", "null"] } } }
+        }
+      },
+      "TitlePage": {
+        "type": "object",
+        "properties": {
+          "page": { "type": "integer" },
+          "totalPages": { "type": "integer" },
+          "totalResults": { "type": "integer" },
+          "source": { "type": "string" },
+          "results": { "type": "array", "items": { "$ref": "#/components/schemas/Title" } }
+        }
+      },
+      "SubtitleTrack": {
+        "type": "object",
+        "properties": {
+          "url": { "type": "string" },
+          "language": { "type": "string" },
+          "label": { "type": "string" },
+          "format": { "type": "string", "enum": ["vtt", "srt", "ttml"] },
+          "delayMs": { "type": "integer" },
+          "headers": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      },
+      "Stream": {
+        "type": "object",
+        "properties": {
+          "provider": { "type": "string" },
+          "id": { "type": "string" },
+          "url": { "type": "string" },
+          "proxyUrl": { "type": ["string", "null"] },
+          "type": { "type": "string", "enum": ["hls", "dash", "mp4", "unknown"] },
+          "quality": { "type": "string" },
+          "headers": { "type": "object", "additionalProperties": { "type": "string" } },
+          "subtitles": { "type": "array", "items": { "$ref": "#/components/schemas/SubtitleTrack" } },
+          "drm": { "type": ["object", "null"] },
+          "rank": { "type": "number" },
+          "healthy": { "type": "boolean" }
+        }
+      }
+    }
+  },
+  "paths": {
+    "/api/health": { "get": { "summary": "Liveness + cache stats", "responses": { "200": { "description": "OK" } } } },
+    "/api/config": { "get": { "summary": "Public runtime capabilities", "responses": { "200": { "description": "OK" } } } },
+    "/api/auth/token": {
+      "post": {
+        "summary": "Issue a MoviesPro-native JWT",
+        "requestBody": { "content": { "application/json": { "schema": { "type": "object", "properties": { "subject": { "type": "string" }, "scopes": { "type": "array", "items": { "type": "string" } } } } } } },
+        "responses": { "200": { "description": "Token issued" }, "400": { "description": "AUTH_SECRET missing", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } } } }
+      }
+    },
+    "/api/auth/verify": { "get": { "summary": "Verify MoviesPro JWT", "security": [{ "BearerAuth": [] }], "responses": { "200": { "description": "Valid" }, "401": { "description": "Invalid" } } } },
+    "/api/providers": { "get": { "summary": "Provider inventory, readiness, health and host allowlists", "responses": { "200": { "description": "OK" } } } },
+    "/api/catalog/trending": { "get": { "summary": "Trending titles", "parameters": [
+      { "name": "mediaType", "in": "query", "schema": { "type": "string", "default": "all" } },
+      { "name": "timeWindow", "in": "query", "schema": { "type": "string", "enum": ["day", "week"], "default": "week" } },
+      { "name": "provider", "in": "query", "schema": { "type": "string", "default": "tmdb" } },
+      { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } }
+    ], "responses": { "200": { "description": "TitlePage", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TitlePage" } } } } } } },
+    "/api/catalog/discover": { "get": { "summary": "Discover/filter catalog", "parameters": [
+      { "name": "mediaType", "in": "query", "schema": { "type": "string", "default": "movie" } },
+      { "name": "sortBy", "in": "query", "schema": { "type": "string" } },
+      { "name": "genreId", "in": "query", "schema": { "type": "string" } },
+      { "name": "year", "in": "query", "schema": { "type": "integer" } },
+      { "name": "withRating", "in": "query", "schema": { "type": "number" } },
+      { "name": "provider", "in": "query", "schema": { "type": "string" } },
+      { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } }
+    ], "responses": { "200": { "description": "TitlePage" } } } },
+    "/api/catalog/search": { "get": { "summary": "Search titles", "parameters": [
+      { "name": "query", "in": "query", "required": true, "schema": { "type": "string" } },
+      { "name": "mediaType", "in": "query", "schema": { "type": "string", "default": "multi" } },
+      { "name": "provider", "in": "query", "schema": { "type": "string" } },
+      { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } }
+    ], "responses": { "200": { "description": "TitlePage" }, "400": { "description": "Missing query" } } } },
+    "/api/catalog/detail/{id}": { "get": { "summary": "Title details, photos, videos, credits, recommendations", "parameters": [
+      { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+      { "name": "mediaType", "in": "query", "schema": { "type": "string", "default": "movie" } },
+      { "name": "provider", "in": "query", "schema": { "type": "string" } }
+    ], "responses": { "200": { "description": "Title detail" } } } },
+    "/api/catalog/recommendations/{id}": { "get": { "summary": "Server-provided recommendations", "parameters": [
+      { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+      { "name": "mediaType", "in": "query", "schema": { "type": "string", "default": "movie" } },
+      { "name": "page", "in": "query", "schema": { "type": "integer", "default": 1 } }
+    ], "responses": { "200": { "description": "TitlePage" } } } },
+    "/api/catalog/genres": { "get": { "summary": "Genre list", "parameters": [{ "name": "mediaType", "in": "query", "schema": { "type": "string", "default": "movie" } }], "responses": { "200": { "description": "Genres" } } } },
+    "/api/streams/resolve": { "get": { "summary": "Resolve ranked playback streams", "security": [{ "BearerAuth": [] }], "parameters": [
+      { "name": "id", "in": "query", "required": true, "schema": { "type": "string" } },
+      { "name": "provider", "in": "query", "schema": { "type": "string" } },
+      { "name": "season", "in": "query", "schema": { "type": "integer" } },
+      { "name": "episode", "in": "query", "schema": { "type": "integer" } },
+      { "name": "quality", "in": "query", "schema": { "type": "string", "example": "1080p" } },
+      { "name": "purpose", "in": "query", "schema": { "type": "string", "enum": ["playback", "download"], "default": "playback" } }
+    ], "responses": { "200": { "description": "Ranked streams", "content": { "application/json": { "schema": { "type": "object", "properties": { "best": { "$ref": "#/components/schemas/Stream" }, "streams": { "type": "array", "items": { "$ref": "#/components/schemas/Stream" } } } } } } }, "503": { "description": "Playback provider not configured" } } } },
+    "/api/subtitles": { "get": { "summary": "List subtitle tracks for an item", "security": [{ "BearerAuth": [] }], "parameters": [
+      { "name": "id", "in": "query", "required": true, "schema": { "type": "string" } },
+      { "name": "streamId", "in": "query", "schema": { "type": "string" } },
+      { "name": "resourceId", "in": "query", "schema": { "type": "string" } },
+      { "name": "season", "in": "query", "schema": { "type": "integer" } },
+      { "name": "episode", "in": "query", "schema": { "type": "integer" } }
+    ], "responses": { "200": { "description": "Tracks", "content": { "application/json": { "schema": { "type": "object", "properties": { "tracks": { "type": "array", "items": { "$ref": "#/components/schemas/SubtitleTrack" } } } } } } }, "503": { "description": "Captions path not configured" } } } },
+    "/api/subtitles/convert": { "post": { "summary": "Fetch authorized SRT/VTT caption URL and return WebVTT", "requestBody": { "content": { "application/json": { "schema": { "type": "object", "required": ["url"], "properties": { "url": { "type": "string" }, "headers": { "type": "object" } } } } } }, "responses": { "200": { "description": "text/vtt" } } } },
+    "/api/media/proxy": { "get": { "summary": "Range-capable streaming proxy (allowlisted hosts only)", "security": [{ "BearerAuth": [] }], "parameters": [
+      { "name": "url", "in": "query", "required": true, "schema": { "type": "string" } },
+      { "name": "headers", "in": "query", "schema": { "type": "string", "description": "JSON object of upstream headers" } }
+    ], "responses": { "200": { "description": "Media bytes" }, "206": { "description": "Partial content" }, "403": { "description": "Host not allowed" } } } },
+    "/api/downloads": {
+      "get": { "summary": "List download jobs", "security": [{ "BearerAuth": [] }], "responses": { "200": { "description": "Jobs" } } },
+      "post": { "summary": "Create an authorized download job", "security": [{ "BearerAuth": [] }], "requestBody": { "content": { "application/json": { "schema": { "type": "object", "required": ["url"], "properties": { "url": { "type": "string" }, "filename": { "type": "string" }, "headers": { "type": "object" } } } } } }, "responses": { "201": { "description": "Job created" }, "403": { "description": "Host not allowed" } } }
+    },
+    "/api/downloads/{id}": { "get": { "summary": "Job status", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "Job" }, "404": { "description": "Not found" } } } },
+    "/api/downloads/{id}/file": { "get": { "summary": "Range-capable file transfer", "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }], "responses": { "200": { "description": "File" }, "206": { "description": "Partial content" } } } }
+  }
+}
