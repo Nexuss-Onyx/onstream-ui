@@ -1,11 +1,13 @@
-# MoviesPro (Backend)
+# MoviesPro
 
-High-performance, provider-agnostic **movie backend** (catalog + search + stream resolution + subtitles + download proxy) designed from the OnStream client reverse-engineering study in `../onstream-rev/`.
+Mobile-first **OnStream-inspired catalog UI and provider-agnostic movie backend** (catalog + search + stream resolution + subtitles + download proxy), informed by the client study in `../onstream-rev/`.
 
-> **Scope (this repo right now): backend API + wiring + end-to-end docs only.** UI is intentionally out of scope.
+> **Scope:** responsive streaming-catalog UI, optional live catalog integration, backend wiring, and end-to-end docs.
 
 ## What is implemented
 
+- Dark mobile-first UI matching the supplied layout: home carousels, movie/TV grids, OTT filters, details, search, watch list, and fixed bottom navigation.
+- Original local SVG poster artwork for the UI preview; a configured provider can supply live catalog data and poster URLs.
 - Clean REST API (OpenAPI: `openapi.json`) for:
   - health/config/provider inventory
   - discover / trending / search / detail / recommendations / genres
@@ -22,7 +24,6 @@ High-performance, provider-agnostic **movie backend** (catalog + search + stream
 
 ## Not included (by design)
 
-- No UI (you will design it).
 - No bundled private OnStream/MovieBox/Aoneroom gateway secrets, tokens, or certificates.
 - No third-party scraper/resolver code wired into the runtime (resolver system is documented; execution sandbox is a follow-up for authorized use only).
 
@@ -33,7 +34,7 @@ cd server
 cp .env.example .env   # either set TMDB_API_KEY, or configure UPSTREAM_* (no TMDB needed)
 npm install
 npm run dev
-# http://localhost:8787/api/health
+# UI: http://localhost:8787  |  API health: http://localhost:8787/api/health
 ```
 
 ## Verify
@@ -56,7 +57,7 @@ npm test   # smoke test: end-to-end wiring against a local mock upstream
 - `docs/ONSTREAM_CLIENT_STUDY.md` – how the real OnStream client works (from RE evidence).
 - `docs/API_INVENTORY.md` – extracted OnStream client API/source inventory (evidence-backed).
 - `docs/BACKEND_WIRING.md` – backend architecture, config, API contract, provider wiring, auth/stream/subtitle/download flows.
-- `docs/EXTERNAL_AGENT_PROMPT.md` – handoff prompt for the external agent to finish the remaining work (UI/integration) on top of this backend.
+- `docs/EXTERNAL_AGENT_PROMPT.md` – handoff prompt covering additional OnStream client integration and backend follow-up work.
 - `openapi.json` – machine-readable API contract.
 
 ## Evidence source

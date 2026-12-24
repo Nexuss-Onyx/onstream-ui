@@ -2,9 +2,13 @@ import express from 'express';
 import compression from 'compression';
 import cors from 'cors';
 import morgan from 'morgan';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { errorHandler } from './errors.js';
 import routes from './api/routes.js';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const clientDir = path.resolve(__dirname, '../../client');
 
 export function createApp() {
   const app = express();
@@ -15,6 +19,7 @@ export function createApp() {
   app.use(express.json({ limit: '256kb' }));
   if (config.env !== 'test') app.use(morgan('combined'));
   app.use('/api', routes);
+  app.use(express.static(clientDir, { index: 'index.html' }));
   app.get('/', (req, res) => res.json({
     service: 'MoviesPro',
     docs: '/openapi.json',
