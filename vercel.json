@@ -4,10 +4,10 @@
     "onstream": {
       "root": ".",
       "framework": "express",
-      "entrypoint": "src/index.js",
+      "entrypoint": "server/src/index.js",
       "buildCommand": "npm run vercel-build",
       "functions": {
-        "src/index.js": {
+        "server/src/index.js": {
           "maxDuration": 60,
           "includeFiles": "public/**",
           "excludeFiles": "client/**"

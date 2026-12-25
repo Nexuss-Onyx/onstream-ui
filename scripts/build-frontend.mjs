@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 const root = resolve(import.meta.dirname, '..');
 const source = resolve(root, 'client');
 const outputs = [resolve(root, 'dist'), resolve(root, 'public')];
-const files = ['index.html', 'app.js', 'styles.css'];
+const files = ['index.html', 'onstream-client.js', 'styles.css'];
 const backendOrigin = String(process.env.ONSTREAM_BACKEND_ORIGIN || '').trim().replace(/\/$/, '');
 if (backendOrigin) {
   const parsed = new URL(backendOrigin);

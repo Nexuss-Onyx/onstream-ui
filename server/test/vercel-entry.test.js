@@ -15,8 +15,8 @@ const close = async (server) => {
   await new Promise((resolve) => server.close(resolve));
 };
 
-test('hosted Vercel entrypoint serves the browser app and keeps health available without AUTH_SECRET', async (t) => {
-  const { default: app } = await import('../../src/index.js');
+test('hosted Vercel backend entrypoint serves the browser app and keeps health available without AUTH_SECRET', async (t) => {
+  const { default: app } = await import('../src/index.js');
   assert.equal(typeof app, 'function');
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -33,9 +33,10 @@ test('hosted Vercel entrypoint serves the browser app and keeps health available
   assert.match(home.headers.get('content-type') || '', /text\/html/);
   const html = await home.text();
   assert.match(html, /app-config\.js/);
+  assert.match(html, /onstream-client\.js/);
   assert.equal((html.match(/src="\.\/app-config\.js"/g) || []).length, 1);
 
-  for (const asset of ['/app.js', '/app-config.js', '/styles.css']) {
+  for (const asset of ['/onstream-client.js', '/app-config.js', '/styles.css']) {
     const response = await fetch(`${origin}${asset}`);
     assert.equal(response.status, 200, `${asset} should be served from the generated public directory`);
     assert.ok((await response.text()).length > 0, `${asset} should not be empty`);
@@ -61,18 +62,24 @@ test('hosted Vercel entrypoint serves the browser app and keeps health available
   assert.equal(favicon.status, 204);
 });
 
-test('Vercel routes browser and API paths to Express and packages generated public assets', async () => {
+test('Vercel routes browser and API paths to the backend and avoids the browser app.js entrypoint collision', async () => {
   const manifest = JSON.parse(await readFile(new URL('../../vercel.json', import.meta.url), 'utf8'));
   assert.deepEqual(manifest.rewrites, [{ source: '/(.*)', destination: { service: 'onstream' } }]);
-  const functionConfig = manifest.services.onstream.functions['src/index.js'];
+  assert.equal(manifest.services.onstream.root, '.');
+  assert.equal(manifest.services.onstream.entrypoint, 'server/src/index.js');
+  const functionConfig = manifest.services.onstream.functions['server/src/index.js'];
   assert.equal(functionConfig.includeFiles, 'public/**');
   assert.equal(functionConfig.excludeFiles, 'client/**');
 
-  for (const file of ['index.html', 'app.js', 'app-config.js', 'styles.css']) {
+  for (const file of ['index.html', 'onstream-client.js', 'app-config.js', 'styles.css']) {
     const content = await readFile(new URL(`../../public/${file}`, import.meta.url));
     assert.ok(content.length > 0, `public/${file} should be generated for the function bundle`);
   }
+  await assert.rejects(readFile(new URL('../../public/app.js', import.meta.url)), { code: 'ENOENT' });
 
   const sourceHtml = await readFile(new URL('../../client/index.html', import.meta.url), 'utf8');
   assert.equal((sourceHtml.match(/src="\.\/app-config\.js"/g) || []).length, 1);
+  assert.equal((sourceHtml.match(/src="\.\/onstream-client\.js"/g) || []).length, 1);
+  const backendEntrypoint = await readFile(new URL('../src/index.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(backendEntrypoint, /client\/(?:app|onstream-client)\.js/);
 });
