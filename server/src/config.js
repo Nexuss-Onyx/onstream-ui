@@ -33,6 +33,12 @@ export const config = {
   host: process.env.HOST || '0.0.0.0',
   env: process.env.NODE_ENV || 'development',
   authSecret: process.env.AUTH_SECRET || '',
+  googleOAuth: {
+    clientId: process.env.GOOGLE_CLIENT_ID || '',
+    clientSecret: process.env.GOOGLE_CLIENT_SECRET || '',
+    redirectUri: process.env.GOOGLE_REDIRECT_URI || '',
+    allowedEmail: String(process.env.ONSTREAM_GOOGLE_ALLOWED_EMAIL || '').trim().toLowerCase(),
+  },
   allowedOrigins: list(process.env.ONSTREAM_ALLOWED_ORIGINS),
   cacheTtlSeconds: int(process.env.CACHE_TTL_SECONDS, 300),
   cacheMaxEntries: int(process.env.CACHE_MAX_ENTRIES, 2000),
@@ -70,7 +76,6 @@ export const config = {
     runtimeConfigEnabled: bool(process.env.UPSTREAM_RUNTIME_CONFIG_ENABLED, true),
     runtimeConfigUrl: process.env.UPSTREAM_RUNTIME_CONFIG_URL || '',
     gatewaySecretB64: process.env.ONSTREAM_GATEWAY_SECRET || '',
-    clientInformationJson: process.env.ONSTREAM_CLIENT_INFORMATION_JSON || '',
     authorizationToken: process.env.ONSTREAM_AUTHORIZATION_TOKEN || '',
     tabsFile: process.env.UPSTREAM_TABS_FILE || path.resolve(__dirname, '../assets/appTab.json'),
     methods: {
@@ -106,11 +111,13 @@ export function publicConfig() {
   const runtimeBootstrapEnabled = config.upstream.runtimeConfigEnabled;
   const operatorUpstreamReady = config.upstream.enabled && config.upstream.baseUrls.length > 0;
   const runtimeRequestConfigured = validBase64Secret(config.upstream.gatewaySecretB64);
+  const authSecretConfigured = config.authSecret.length >= 32;
   return {
     name: 'OnStream',
     version: '1.0.0',
     tmdbConfigured: config.tmdb.enabled && Boolean(config.tmdb.apiKey),
-    authRequired: Boolean(config.authSecret),
+    authRequired: true,
+    googleAuthConfigured: Boolean(authSecretConfigured && config.googleOAuth.clientId && config.googleOAuth.clientSecret && config.googleOAuth.redirectUri && config.googleOAuth.allowedEmail),
     cacheTtlSeconds: config.cacheTtlSeconds,
     proxyEnabled: config.proxyEnabled,
     proxyAllowedHosts: config.proxyAllowedHosts,

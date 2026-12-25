@@ -4,18 +4,18 @@ import { authNotConfigured, forbidden, unauthorized } from '../errors.js';
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 const sign = (data, secret) => crypto.createHmac('sha256', secret).update(data).digest('base64url');
-const hosted = Boolean(process.env.VERCEL) || config.env === 'production';
-const hasUsableAuthSecret = () => Boolean(config.authSecret) && (!hosted || config.authSecret.length >= 32);
+const hasUsableAuthSecret = () => typeof config.authSecret === 'string' && config.authSecret.length >= 32;
 const authSecretError = () => authNotConfigured(
-  config.authSecret ? 'AUTH_SECRET must be at least 32 characters in hosted environments' : 'AUTH_SECRET is not configured'
+  config.authSecret ? 'AUTH_SECRET must be at least 32 characters' : 'AUTH_SECRET is not configured'
 );
 
-export function issueToken(payload, ttlSeconds = 900) {
+function createSignedToken(payload, ttlSeconds, tokenUse) {
   if (!hasUsableAuthSecret()) throw authSecretError();
   const header = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const now = Math.floor(Date.now() / 1000);
   const body = b64url(JSON.stringify({
     ...payload,
+    token_use: tokenUse,
     iss: 'onstream-api',
     aud: 'onstream-client',
     iat: now,
@@ -25,7 +25,7 @@ export function issueToken(payload, ttlSeconds = 900) {
   return `${header}.${body}.${signature}`;
 }
 
-export function verifyToken(token) {
+function verifySignedToken(token, expectedUse) {
   if (!hasUsableAuthSecret()) throw authSecretError();
   const parts = String(token || '').replace(/^Bearer\s+/i, '').split('.');
   if (parts.length !== 3) throw unauthorized('Invalid token');
@@ -47,19 +47,43 @@ export function verifyToken(token) {
   const now = Math.floor(Date.now() / 1000);
   if (!Number.isInteger(claims.exp) || claims.exp <= now) throw unauthorized('Token expired or missing expiry');
   if (claims.iss !== 'onstream-api' || claims.aud !== 'onstream-client') throw unauthorized('Invalid token audience');
-  if (typeof claims.sub !== 'string' || !Array.isArray(claims.scopes)) throw unauthorized('Invalid token claims');
+  if (claims.token_use !== expectedUse) throw unauthorized('Invalid token use');
+  if (typeof claims.sub !== 'string') throw unauthorized('Invalid token claims');
+  if (expectedUse === 'access' && !Array.isArray(claims.scopes)) throw unauthorized('Invalid token claims');
   return claims;
+}
+
+export function issueToken(payload, ttlSeconds = 900) {
+  return createSignedToken(payload, ttlSeconds, 'access');
+}
+
+export function verifyToken(token) {
+  return verifySignedToken(token, 'access');
+}
+
+export function issueHandoffToken(payload, ttlSeconds = 120) {
+  return createSignedToken(payload, ttlSeconds, 'google-handoff');
+}
+
+export function verifyHandoffToken(token) {
+  return verifySignedToken(token, 'google-handoff');
 }
 
 export function authMiddleware(requiredScopes = []) {
   const required = Array.isArray(requiredScopes) ? requiredScopes : [requiredScopes];
   return (req, res, next) => {
-    if (!hasUsableAuthSecret()) {
-      if (!hosted) return next();
-      return next(authSecretError());
-    }
+    res.setHeader('cache-control', 'private, no-store, no-cache, must-revalidate, max-age=0');
+    res.setHeader('pragma', 'no-cache');
+    res.setHeader('referrer-policy', 'no-referrer');
+    if (!hasUsableAuthSecret()) return next(authSecretError());
     try {
       req.auth = verifyToken(req.headers.authorization);
+      const allowedEmail = String(config.googleOAuth.allowedEmail || '').trim().toLowerCase();
+      if (!allowedEmail) throw authNotConfigured('ONSTREAM_GOOGLE_ALLOWED_EMAIL is not configured');
+      if (req.auth.auth_provider !== 'google' || req.auth.email_verified !== true
+        || typeof req.auth.email !== 'string' || req.auth.email.trim().toLowerCase() !== allowedEmail) {
+        throw forbidden('This Google account is not allowed to access OnStream');
+      }
       if (required.some((scope) => !req.auth.scopes.includes(scope))) {
         throw forbidden('Token does not grant the required permission');
       }

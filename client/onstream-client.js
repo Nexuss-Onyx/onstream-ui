@@ -1,10 +1,18 @@
+import { getCurrent as getCurrentDeepLinks, onOpenUrl } from '@tauri-apps/plugin-deep-link';
+import { openUrl } from '@tauri-apps/plugin-opener';
+
 const startup = document.querySelector('#startup');
 const app = document.querySelector('#application');
 const loadingState = document.querySelector('#loading-state');
 const errorState = document.querySelector('#error-state');
 const pageContent = document.querySelector('#page-content');
+const toast = document.querySelector('#toast');
 const config = window.__ONSTREAM_CONFIG__ || { backendOrigin: '' };
 const nativeInvoke = window.__TAURI__?.core?.invoke;
+const isNative = typeof nativeInvoke === 'function';
+const isTauriShell = isNative || window.location.protocol === 'tauri:' || window.location.hostname === 'tauri.localhost';
+const SESSION_KEY = 'onstream.google.session.v1';
+const HANDOFF_VERIFIER_KEY = 'onstream.google.handoff-verifier.v1';
 
 const state = {
   bootstrap: null,
@@ -17,14 +25,19 @@ const state = {
   playback: null,
   playbackError: null,
   selectedStream: null,
+  selectedId: '',
+  selectedType: 'movie',
+  selectedTitle: '',
   loading: false,
-  accessToken: null,
+  accessToken: '',
   tokenExpiresAt: 0,
+  userEmail: '',
+  androidRuntime: null,
+  appScopedDeviceId: '',
+  googleBusy: false,
 };
 
 const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-const isNative = typeof nativeInvoke === 'function';
-const isTauriShell = isNative || window.location.protocol === 'tauri:' || window.location.hostname === 'tauri.localhost';
 const backendOrigin = () => String(config.backendOrigin || (isNative ? '' : window.location.origin)).replace(/\/$/, '');
 const apiEndpoint = path => `${backendOrigin() || '(missing backend origin)'}${path}`;
 
@@ -55,11 +68,143 @@ function showFailure({ phase = 'backend-bootstrap', endpoint = apiEndpoint('/api
   document.querySelector('#error-reason').textContent = detail || 'The backend did not complete its readiness check.';
 }
 
+function showToast(message) {
+  toast.textContent = message;
+  toast.hidden = false;
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => { toast.hidden = true; }, 5000);
+}
+
 function parseApiError(body, status) {
   return body?.error?.message || body?.message || `Backend returned HTTP ${status}.`;
 }
 
-async function request(path, { method = 'GET', body, authorization } = {}) {
+function encodeBase64Url(bytes) {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decodeBase64Url(value) {
+  const base64 = String(value).replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - value.length % 4) % 4);
+  const binary = atob(base64);
+  return Uint8Array.from(binary, character => character.charCodeAt(0));
+}
+
+function randomBase64Url(size = 32) {
+  const bytes = new Uint8Array(size);
+  crypto.getRandomValues(bytes);
+  return encodeBase64Url(bytes);
+}
+
+async function sha256Base64Url(value) {
+  const bytes = new TextEncoder().encode(value);
+  return encodeBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)));
+}
+
+function readStoredSession() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
+    if (!saved || typeof saved.accessToken !== 'string' || !Number.isFinite(saved.expiresAt)) return;
+    if (saved.expiresAt <= Date.now() + 5000) {
+      localStorage.removeItem(SESSION_KEY);
+      return;
+    }
+    state.accessToken = saved.accessToken;
+    state.tokenExpiresAt = saved.expiresAt;
+    state.userEmail = typeof saved.email === 'string' ? saved.email : '';
+  } catch {
+    localStorage.removeItem(SESSION_KEY);
+  }
+}
+
+function saveSession({ accessToken, expiresIn, email }) {
+  const expiresAt = Date.now() + Math.max(60, Number(expiresIn) || 900) * 1000;
+  state.accessToken = accessToken;
+  state.tokenExpiresAt = expiresAt;
+  state.userEmail = email || '';
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ accessToken, expiresAt, email: state.userEmail }));
+}
+
+function clearSession() {
+  state.accessToken = '';
+  state.tokenExpiresAt = 0;
+  state.userEmail = '';
+  localStorage.removeItem(SESSION_KEY);
+}
+
+function ensureAppScopedDeviceId() {
+  if (state.appScopedDeviceId) return state.appScopedDeviceId;
+  try {
+    const existing = localStorage.getItem('onstream.android-install-id.v1');
+    if (existing && /^[A-Za-z0-9_-]{32,64}$/.test(existing)) {
+      state.appScopedDeviceId = existing;
+      return existing;
+    }
+  } catch { /* continue with a fresh install-scoped identifier */ }
+  state.appScopedDeviceId = randomBase64Url(24);
+  try { localStorage.setItem('onstream.android-install-id.v1', state.appScopedDeviceId); } catch { /* the request remains usable without persistence */ }
+  return state.appScopedDeviceId;
+}
+
+async function getAndroidRuntime() {
+  if (!isNative) throw new ApiError('Google sign-in and the signed catalog are available in the Android app.', 0, apiEndpoint('/api/auth/google/start'));
+  if (state.androidRuntime) return state.androidRuntime;
+  let raw;
+  try {
+    raw = await nativeInvoke('plugin:onstream-profile|get_runtime_profile');
+  } catch (error) {
+    throw new ApiError(`Android profile could not be read: ${String(error?.message || error)}`, 0, 'Tauri native profile plugin');
+  }
+  const manufacturer = String(raw?.manufacturer || '').trim();
+  const model = String(raw?.model || '').trim();
+  const osVersion = String(raw?.osVersion || '').trim();
+  const sdkInt = Number(raw?.sdkInt);
+  if (!manufacturer || !model || !osVersion || !Number.isInteger(sdkInt) || sdkInt < 24 || /^(unknown|generic|generic_x86)$/i.test(manufacturer) || /^(unknown|generic|generic_x86)$/i.test(model)) {
+    throw new ApiError('The Android device profile is incomplete or the installed app cannot run on this Android version.', 0, 'Tauri native profile plugin');
+  }
+  if (manufacturer.length > 64 || model.length > 128 || osVersion.length > 32) {
+    throw new ApiError('The Android device profile contains an unsupported value length.', 0, 'Tauri native profile plugin');
+  }
+  state.androidRuntime = { manufacturer, model, osVersion, sdkInt };
+  return state.androidRuntime;
+}
+
+async function getClientProfile() {
+  const runtime = await getAndroidRuntime();
+  const locale = String(navigator.language || 'en').trim();
+  const localeParts = locale.split('-');
+  const region = localeParts.length > 1 && /^[A-Za-z]{2}$/.test(localeParts[localeParts.length - 1])
+    ? localeParts[localeParts.length - 1].toUpperCase()
+    : '';
+  let timezone = 'UTC';
+  try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { /* use the UTC protocol fallback */ }
+  return {
+    package_name: 'com.community.newroom',
+    version_name: 'os.3.0.15.5000.03',
+    version_code: 50050003,
+    os: 'android',
+    os_version: runtime.osVersion,
+    install_ch: 'ps',
+    device_id: ensureAppScopedDeviceId(),
+    install_store: 'ps',
+    gaid: '',
+    brand: runtime.manufacturer,
+    model: runtime.model,
+    system_language: locale,
+    net: 'NETWORK_UNKNOWN',
+    region,
+    timezone,
+    sp_code: '',
+  };
+}
+
+function encodeProfileHeader(profile) {
+  const bytes = new TextEncoder().encode(JSON.stringify(profile));
+  return encodeBase64Url(bytes);
+}
+
+async function request(path, { method = 'GET', body, authorization, clientProfile } = {}) {
   const endpoint = apiEndpoint(path);
   if (!path.startsWith('/api/')) throw new ApiError('Requests must remain under /api/.', 0, endpoint);
   if (isTauriShell && !isNative) throw new ApiError('The native Tauri backend bridge is unavailable in this app build.', 0, endpoint);
@@ -70,6 +215,7 @@ async function request(path, { method = 'GET', body, authorization } = {}) {
         method,
         body: body === undefined ? null : body,
         authorization: authorization || null,
+        clientProfile: clientProfile || null,
       });
       const status = Number(response?.status || 0);
       const payload = response?.body;
@@ -90,10 +236,12 @@ async function request(path, { method = 'GET', body, authorization } = {}) {
         accept: 'application/json',
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         ...(authorization ? { authorization } : {}),
+        ...(clientProfile ? { 'x-onstream-client-profile': encodeProfileHeader(clientProfile) } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       credentials: 'omit',
       redirect: 'error',
+      cache: 'no-store',
     });
   } catch {
     throw new ApiError('Could not reach the OnStream backend. Check the deployment origin and network connection.', 0, endpoint);
@@ -109,40 +257,36 @@ async function request(path, { method = 'GET', body, authorization } = {}) {
   return payload;
 }
 
-async function accessToken() {
-  if (state.accessToken && state.tokenExpiresAt > Date.now() + 30_000) return state.accessToken;
-  const payload = await request('/api/auth/token', { method: 'POST', body: {} });
-  if (!payload?.access_token) throw new ApiError('Backend did not issue a playback access token.', 200, apiEndpoint('/api/auth/token'));
-  state.accessToken = payload.access_token;
-  state.tokenExpiresAt = Date.now() + Math.max(60, Number(payload.expires_in) || 900) * 1000;
-  return state.accessToken;
-}
-
-async function authenticatedRequest(path) {
-  const token = await accessToken();
-  return request(path, { authorization: `Bearer ${token}` });
-}
-
-async function loadBootstrap() {
-  showStartup();
-  document.querySelector('#loading-message').textContent = 'Checking the secure backend and required runtime configuration…';
+async function authenticatedRequest(path, options = {}) {
+  if (!state.accessToken || state.tokenExpiresAt <= Date.now() + 5000) {
+    clearSession();
+    throw new ApiError('Your sign-in has expired. Sign in with Google again to continue.', 401, apiEndpoint('/api/auth/verify'));
+  }
+  const clientProfile = await getClientProfile();
   try {
-    const bootstrap = await request('/api/bootstrap');
-    if (!bootstrap?.ready) {
-      const runtime = bootstrap?.runtimeConfig || {};
-      const detail = runtime.state === 'unavailable'
-        ? 'The backend could not fetch and validate its upstream runtime-routing document. Check its Vercel runtime logs and configured endpoint.'
-        : `Backend bootstrap is incomplete (provider readiness: ${Boolean(bootstrap?.ready)}; routing document: ${runtime.state || 'unknown'}). Verify the server-only signing settings in Vercel.`;
-      showFailure({ phase: 'backend-readiness', endpoint: apiEndpoint('/api/bootstrap'), status: 200, detail });
-      return;
-    }
-    state.bootstrap = bootstrap;
-    state.activePage = 'home';
-    startup.hidden = true;
-    app.hidden = false;
-    renderPage();
+    return await request(path, {
+      ...options,
+      authorization: `Bearer ${state.accessToken}`,
+      clientProfile,
+    });
   } catch (error) {
-    showFailure({ phase: 'backend-bootstrap', endpoint: error.endpoint || apiEndpoint('/api/bootstrap'), status: error.status, detail: error.message });
+    if (error.status === 401) clearSession();
+    throw error;
+  }
+}
+
+async function verifyStoredSession() {
+  if (!state.accessToken) return false;
+  try {
+    const result = await request('/api/auth/verify', {
+      authorization: `Bearer ${state.accessToken}`,
+      clientProfile: await getClientProfile(),
+    });
+    state.userEmail = String(result?.claims?.email || state.userEmail || '');
+    return Boolean(result?.valid);
+  } catch {
+    clearSession();
+    return false;
   }
 }
 
@@ -155,6 +299,10 @@ function safeHttpsUrl(value) {
   }
 }
 
+function errorMessage(error) {
+  return error?.status ? `${error.message} (HTTP ${error.status})` : String(error?.message || 'The request failed.');
+}
+
 function renderSearchForm(value = '') {
   return `<form id="search-form" class="search-form">
     <label class="visually-hidden" for="search-query">Search the live catalog</label>
@@ -165,15 +313,13 @@ function renderSearchForm(value = '') {
 
 function renderResultCard(item) {
   const poster = safeHttpsUrl(item.poster);
-  const posterMarkup = poster
-    ? `<img class="poster" src="${escapeHtml(poster)}" alt="" loading="lazy" referrerpolicy="no-referrer">`
-    : '';
+  const posterMarkup = poster ? `<img class="poster" src="${escapeHtml(poster)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '';
   const overview = item.overview ? `<p>${escapeHtml(item.overview)}</p>` : '';
   const release = item.releaseDate ? `<span>${escapeHtml(item.releaseDate)}</span>` : '';
   return `<article class="result-card">
     ${posterMarkup}
     <div class="result-copy">
-      <h2>${escapeHtml(item.title || 'Untitled')}</h2>
+      <h2>${escapeHtml(item.title || 'Title')}</h2>
       <div class="result-meta"><span>${escapeHtml(item.type || 'title')}</span>${release}</div>
       ${overview}
       <button class="inline-button" data-action="detail" data-id="${escapeHtml(item.id)}" data-type="${escapeHtml(item.type || 'movie')}" type="button">View details</button>
@@ -181,32 +327,37 @@ function renderResultCard(item) {
   </article>`;
 }
 
+function renderGoogleSignInCard() {
+  if (!isNative) {
+    return `<section class="info-card warning-card"><h2>Android app sign-in required</h2><p>Google sign-in and the authenticated live catalog are available in the Android app.</p></section>`;
+  }
+  return `<section class="info-card signin-card">
+    <div class="google-badge" aria-hidden="true">G</div>
+    <h2>Sign in to OnStream</h2>
+    <p>Continue with Google to access live search, title details, and playback.</p>
+    <button class="primary-button" data-action="google-signin" type="button" ${state.googleBusy ? 'disabled' : ''}>${state.googleBusy ? 'Opening Google…' : 'Continue with Google'}</button>
+    <p class="fine-print">Only the approved Google account can use this catalog.</p>
+  </section>`;
+}
+
 function renderHome() {
-  return `<p class="eyebrow">LIVE BACKEND</p>
-    <h1>Find something to watch</h1>
-    <section class="info-card success-card">
-      <div class="status-line"><span class="status-dot"></span><strong>Backend ready</strong></div>
-      <p>Search and detail requests use the live OnStream backend. Results and artwork appear only when returned by the catalog.</p>
-    </section>
-    ${renderSearchForm(state.searchQuery)}
-    <section class="empty-catalog">
-      <h2>No browse feed is configured</h2>
-      <p>The upstream browse-list contract is not verified yet, so Home does not show invented titles. Search the live catalog instead.</p>
-    </section>`;
+  const signedIn = Boolean(state.accessToken);
+  return `<div class="hero"><p class="eyebrow">ONSTREAM LIVE</p><h1>Stories worth staying in for.</h1><p>Search live catalog results from the connected backend. Titles and artwork appear only when the upstream returns them.</p></div>
+    ${signedIn
+      ? `<section class="info-card success-card"><div class="status-line"><span class="status-dot"></span><strong>Google account connected</strong></div><p>${escapeHtml(state.userEmail || 'Signed-in account')}</p></section>${renderSearchForm(state.searchQuery)}<button class="secondary-button" data-page="search" type="button">Open live search</button>`
+      : renderGoogleSignInCard()}
+    <section class="empty-catalog"><h2>Live catalog only</h2><p>No sample titles or artwork are inserted. Search results load from the configured upstream after sign-in.</p></section>`;
 }
 
 function renderSearch() {
+  if (!state.accessToken) return `<p class="eyebrow">SEARCH</p><h1>Search titles</h1>${renderGoogleSignInCard()}`;
   let resultMarkup = '';
   if (state.loading) resultMarkup = '<div class="info-card"><p>Searching the live catalog…</p></div>';
   else if (state.searchError) resultMarkup = `<div class="info-card warning-card"><h2>Search failed</h2><p>${escapeHtml(state.searchError)}</p></div>`;
-  else if (Array.isArray(state.searchResults) && state.searchResults.length) {
-    resultMarkup = `<div class="result-list">${state.searchResults.map(renderResultCard).join('')}</div>`;
-  } else if (Array.isArray(state.searchResults)) {
-    resultMarkup = '<div class="empty-catalog"><h2>No matches returned</h2><p>The live catalog returned no results for this search.</p></div>';
-  } else {
-    resultMarkup = '<div class="empty-catalog"><h2>Search the live catalog</h2><p>Enter a title above. No preview or sample results are inserted.</p></div>';
-  }
-  return `<p class="eyebrow">SEARCH</p><h1>Search titles</h1>${renderSearchForm(state.searchQuery)}${resultMarkup}`;
+  else if (Array.isArray(state.searchResults) && state.searchResults.length) resultMarkup = `<div class="result-list">${state.searchResults.map(renderResultCard).join('')}</div>`;
+  else if (Array.isArray(state.searchResults)) resultMarkup = '<div class="empty-catalog"><h2>No matches returned</h2><p>The live catalog returned no results for this search.</p></div>';
+  else resultMarkup = '<div class="empty-catalog"><h2>Search the live catalog</h2><p>Enter a title above. No preview or sample results are inserted.</p></div>';
+  return `<p class="eyebrow">SEARCH</p><h1>Search live titles</h1>${renderSearchForm(state.searchQuery)}${resultMarkup}`;
 }
 
 function renderDetail() {
@@ -219,9 +370,7 @@ function renderDetail() {
   const rating = title.rating ? `<p><strong>Rating:</strong> ${escapeHtml(title.rating)}</p>` : '';
   const genres = Array.isArray(title.genres) && title.genres.length ? `<p><strong>Genres:</strong> ${title.genres.map(escapeHtml).join(', ')}</p>` : '';
   return `<p class="eyebrow">LIVE DETAILS</p><h1>${escapeHtml(title.title || state.selectedTitle || 'Title details')}</h1>
-    <section class="info-card detail-card">${artwork}<div class="detail-copy">${title.overview ? `<p>${escapeHtml(title.overview)}</p>` : '<p>The catalog returned no description for this title.</p>'}${release}${rating}${genres}
-      <button class="primary-button" data-action="play" type="button">Find streams</button>
-    </div></section>
+    <section class="info-card detail-card">${artwork}<div class="detail-copy">${title.overview ? `<p>${escapeHtml(title.overview)}</p>` : '<p>The catalog returned no description for this title.</p>'}${release}${rating}${genres}<button class="primary-button" data-action="play" type="button">Find streams</button></div></section>
     <button class="inline-button" data-page="search" type="button">Back to search</button>`;
 }
 
@@ -250,14 +399,24 @@ function renderStatus() {
   const boot = state.bootstrap || {};
   const runtime = boot.runtimeConfig || {};
   const capabilities = Array.isArray(boot.capabilities) ? boot.capabilities : [];
-  const originLabel = isNative ? (config.backendOrigin || 'Not set in this Android build') : backendOrigin();
+  const originLabel = isNative ? (config.backendOrigin || 'Backend origin is not set in this Android build') : backendOrigin();
   const capMarkup = capabilities.length ? capabilities.map(value => `<span class="capability">${escapeHtml(value)}</span>`).join('') : '<span class="muted-copy">None reported</span>';
-  return `<p class="eyebrow">CONNECTION STATUS</p><h1>Backend status</h1>
+  return `<p class="eyebrow">CONNECTION</p><h1>Backend status</h1>
     <section class="info-card success-card"><div class="status-line"><span class="status-dot"></span><strong>Bootstrap validated</strong></div>
       <dl class="config-details"><div><dt>API origin</dt><dd>${escapeHtml(originLabel)}</dd></div><div><dt>Provider</dt><dd>${escapeHtml(boot.displayName || boot.provider || '—')}</dd></div><div><dt>Routing document</dt><dd>${escapeHtml(runtime.state || '—')}</dd></div><div><dt>Fetched at</dt><dd>${escapeHtml(runtime.fetchedAt || '—')}</dd></div></dl>
     </section>
-    <section class="info-card"><h2>Configured request types</h2><div class="capability-list">${capMarkup}</div><p>Configured paths indicate server support; live catalog success still depends on the upstream accepting each request.</p></section>
-    <section class="info-card warning-card"><h2>Bootstrap is not a catalog health check</h2><p>A successful bootstrap confirms configuration only. Each live catalog request can still be rejected by the upstream, and the app reports that result directly.</p></section>`;
+    <section class="info-card"><h2>Configured request types</h2><div class="capability-list">${capMarkup}</div><p>Configuration readiness does not guarantee the upstream accepts a live request. Errors from each request are shown directly.</p></section>`;
+}
+
+function renderAccount() {
+  const boot = state.bootstrap || {};
+  const runtime = boot.runtimeConfig || {};
+  if (!state.accessToken) return `<p class="eyebrow">ACCOUNT</p><h1>Account access</h1>${renderGoogleSignInCard()}`;
+  const expires = state.tokenExpiresAt ? new Date(state.tokenExpiresAt).toLocaleTimeString() : '—';
+  return `<p class="eyebrow">ACCOUNT</p><h1>Signed in</h1>
+    <section class="info-card account-card"><div class="account-avatar" aria-hidden="true">G</div><div><p class="account-label">Google account</p><p class="account-email">${escapeHtml(state.userEmail || 'Verified account')}</p></div></section>
+    <section class="info-card"><h2>Session</h2><dl class="config-details"><div><dt>Access expires</dt><dd>${escapeHtml(expires)}</dd></div><div><dt>Backend</dt><dd>${escapeHtml(runtime.state || 'Ready')}</dd></div><div><dt>Profile</dt><dd>Android manufacturer, model and OS version</dd></div></dl><p>The profile sent with catalog requests contains no Android ID, serial number or advertising ID.</p></section>
+    <button class="secondary-button" data-action="signout" type="button">Sign out on this device</button>`;
 }
 
 function renderPage() {
@@ -266,11 +425,17 @@ function renderPage() {
   if (state.activePage === 'search') pageContent.innerHTML = renderSearch();
   else if (state.activePage === 'detail') pageContent.innerHTML = renderDetail();
   else if (state.activePage === 'player') pageContent.innerHTML = renderPlayback();
+  else if (state.activePage === 'account') pageContent.innerHTML = renderAccount();
   else if (state.activePage === 'status') pageContent.innerHTML = renderStatus();
   else pageContent.innerHTML = renderHome();
 }
 
 async function runSearch(query) {
+  if (!state.accessToken) {
+    state.activePage = 'account';
+    renderPage();
+    return;
+  }
   const value = String(query || '').trim();
   if (!value) return;
   state.searchQuery = value;
@@ -281,12 +446,10 @@ async function runSearch(query) {
   renderPage();
   try {
     const params = new URLSearchParams({ query: value, page: '1', mediaType: 'multi', provider: state.bootstrap?.provider || 'authorized-upstream' });
-    const result = await request(`/api/catalog/search?${params.toString()}`);
+    const result = await authenticatedRequest(`/api/catalog/search?${params.toString()}`);
     state.searchResults = Array.isArray(result?.results) ? result.results : [];
   } catch (error) {
-    state.searchError = error.status === 403
-      ? `The catalog upstream denied this signed request (HTTP 403). ${error.message}`
-      : error.message;
+    state.searchError = errorMessage(error);
   } finally {
     state.loading = false;
     renderPage();
@@ -294,6 +457,7 @@ async function runSearch(query) {
 }
 
 async function openDetail(id, type, title) {
+  if (!state.accessToken) return;
   state.selectedId = String(id);
   state.selectedType = type || 'movie';
   state.selectedTitle = title || '';
@@ -304,11 +468,9 @@ async function openDetail(id, type, title) {
   renderPage();
   try {
     const params = new URLSearchParams({ mediaType: state.selectedType, provider: state.bootstrap?.provider || 'authorized-upstream' });
-    state.detail = await request(`/api/catalog/detail/${encodeURIComponent(state.selectedId)}?${params.toString()}`);
+    state.detail = await authenticatedRequest(`/api/catalog/detail/${encodeURIComponent(state.selectedId)}?${params.toString()}`);
   } catch (error) {
-    state.detailError = error.status === 403
-      ? `The catalog upstream denied this detail request (HTTP 403). ${error.message}`
-      : error.message;
+    state.detailError = errorMessage(error);
   }
   renderPage();
 }
@@ -324,7 +486,7 @@ async function findStreams() {
     state.playback = await authenticatedRequest(`/api/streams/resolve?${params.toString()}`);
     if (!state.playback?.best && !state.playback?.streams?.length) state.playbackError = 'The backend returned no stream candidates for this title.';
   } catch (error) {
-    state.playbackError = error.message;
+    state.playbackError = errorMessage(error);
   }
   renderPage();
   attachPlayerErrorHandler();
@@ -339,8 +501,128 @@ function attachPlayerErrorHandler() {
   }, { once: true });
 }
 
-document.querySelector('#retry-button').addEventListener('click', loadBootstrap);
-document.querySelector('#refresh-button').addEventListener('click', loadBootstrap);
+async function beginGoogleSignIn() {
+  if (!isNative) {
+    showToast('Google sign-in is available in the Android app.');
+    return;
+  }
+  if (state.googleBusy) return;
+  state.googleBusy = true;
+  renderPage();
+  try {
+    const clientProfile = await getClientProfile();
+    const codeVerifier = randomBase64Url(32);
+    const handoffVerifier = randomBase64Url(32);
+    const handoffChallenge = await sha256Base64Url(handoffVerifier);
+    localStorage.setItem(HANDOFF_VERIFIER_KEY, handoffVerifier);
+    const result = await request('/api/auth/google/start', {
+      method: 'POST',
+      body: { codeVerifier, handoffChallenge },
+      clientProfile,
+    });
+    const authorizationUrl = safeHttpsUrl(result?.authorizationUrl);
+    if (!authorizationUrl) throw new ApiError('Backend returned no valid Google authorization URL.', 502, apiEndpoint('/api/auth/google/start'));
+    await openUrl(authorizationUrl);
+    showToast('Finish sign-in in your browser. OnStream will open again when it is complete.');
+  } catch (error) {
+    localStorage.removeItem(HANDOFF_VERIFIER_KEY);
+    showToast(errorMessage(error));
+  } finally {
+    state.googleBusy = false;
+    renderPage();
+  }
+}
+
+async function exchangeOAuthHandoff(handoff) {
+  if (!isNative) return;
+  const handoffVerifier = localStorage.getItem(HANDOFF_VERIFIER_KEY);
+  if (!handoffVerifier || !handoff) {
+    localStorage.removeItem(HANDOFF_VERIFIER_KEY);
+    showToast('Sign-in could not be linked to this app session. Start Google sign-in again.');
+    return;
+  }
+  try {
+    const clientProfile = await getClientProfile();
+    const result = await request('/api/auth/google/exchange', {
+      method: 'POST',
+      body: { handoff, handoffVerifier },
+      clientProfile,
+    });
+    if (!result?.access_token || !Number.isFinite(Number(result?.expires_in))) {
+      throw new ApiError('Backend did not issue a valid OnStream session.', 502, apiEndpoint('/api/auth/google/exchange'));
+    }
+    saveSession({ accessToken: result.access_token, expiresIn: result.expires_in, email: result.user?.email || '' });
+    state.activePage = 'home';
+    state.searchResults = null;
+    showToast('Google sign-in complete. The live catalog is ready.');
+  } catch (error) {
+    clearSession();
+    showToast(errorMessage(error));
+  } finally {
+    localStorage.removeItem(HANDOFF_VERIFIER_KEY);
+    renderPage();
+  }
+}
+
+async function handleDeepLink(rawUrl) {
+  let url;
+  try { url = new URL(rawUrl); } catch { return; }
+  if (url.protocol !== 'onstream:' || url.hostname !== 'auth' || url.pathname !== '/callback') return;
+  const error = url.searchParams.get('error');
+  if (error) {
+    localStorage.removeItem(HANDOFF_VERIFIER_KEY);
+    const message = error === 'not_authorized'
+      ? 'This Google account is not enabled for OnStream.'
+      : error === 'cancelled'
+        ? 'Google sign-in was cancelled.'
+        : 'Google sign-in could not be completed. Try again.';
+    showToast(message);
+    state.activePage = 'account';
+    renderPage();
+    return;
+  }
+  const handoff = url.searchParams.get('handoff');
+  if (handoff) await exchangeOAuthHandoff(handoff);
+}
+
+async function initializeDeepLinks() {
+  if (!isNative) return;
+  try {
+    await onOpenUrl(urls => {
+      for (const value of urls || []) void handleDeepLink(value);
+    });
+    const initialUrls = await getCurrentDeepLinks();
+    for (const value of initialUrls || []) await handleDeepLink(value);
+  } catch (error) {
+    showToast(`OAuth callback listener is unavailable: ${String(error?.message || error)}`);
+  }
+}
+
+async function loadBootstrap({ showGate = true } = {}) {
+  if (showGate) showStartup();
+  document.querySelector('#loading-message').textContent = 'Checking secure connection and required runtime configuration…';
+  try {
+    const bootstrap = await request('/api/bootstrap');
+    if (!bootstrap?.ready) {
+      const runtime = bootstrap?.runtimeConfig || {};
+      const detail = runtime.state === 'unavailable'
+        ? 'The backend could not fetch and validate its upstream runtime-routing document. Check the Vercel runtime endpoint and logs.'
+        : `Backend bootstrap is incomplete (routing document: ${runtime.state || 'unknown'}). Verify server-only signing settings in Vercel.`;
+      showFailure({ phase: 'backend-readiness', endpoint: apiEndpoint('/api/bootstrap'), status: 200, detail });
+      return;
+    }
+    state.bootstrap = bootstrap;
+    if (state.accessToken && !(await verifyStoredSession())) clearSession();
+    startup.hidden = true;
+    app.hidden = false;
+    renderPage();
+  } catch (error) {
+    showFailure({ phase: 'backend-bootstrap', endpoint: error.endpoint || apiEndpoint('/api/bootstrap'), status: error.status, detail: error.message });
+  }
+}
+
+document.querySelector('#retry-button').addEventListener('click', () => loadBootstrap());
+document.querySelector('#refresh-button').addEventListener('click', () => loadBootstrap({ showGate: true }));
 document.addEventListener('submit', event => {
   if (event.target?.id !== 'search-form') return;
   event.preventDefault();
@@ -354,14 +636,24 @@ document.addEventListener('click', event => {
     renderPage();
     return;
   }
+  if (button.dataset.action === 'google-signin') {
+    void beginGoogleSignIn();
+    return;
+  }
+  if (button.dataset.action === 'signout') {
+    clearSession();
+    state.activePage = 'account';
+    renderPage();
+    showToast('Signed out on this device.');
+    return;
+  }
   if (button.dataset.action === 'detail') {
-    const card = button.closest('.result-card');
-    const title = card?.querySelector('h2')?.textContent || '';
-    openDetail(button.dataset.id, button.dataset.type, title);
+    const title = button.closest('.result-card')?.querySelector('h2')?.textContent || '';
+    void openDetail(button.dataset.id, button.dataset.type, title);
     return;
   }
   if (button.dataset.action === 'play') {
-    findStreams();
+    void findStreams();
     return;
   }
   if (button.dataset.action === 'select-stream') {
@@ -371,4 +663,5 @@ document.addEventListener('click', event => {
   }
 });
 
-loadBootstrap();
+readStoredSession();
+void initializeDeepLinks().finally(() => loadBootstrap());

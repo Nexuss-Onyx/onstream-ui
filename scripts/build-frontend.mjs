@@ -1,14 +1,15 @@
 import { chmod, mkdir, rm, copyFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { build } from 'esbuild';
 
 const root = resolve(import.meta.dirname, '..');
 const source = resolve(root, 'client');
 const outputs = [resolve(root, 'dist'), resolve(root, 'public')];
-const files = ['index.html', 'onstream-client.js', 'styles.css'];
+const staticFiles = ['index.html', 'styles.css'];
 const backendOrigin = String(process.env.ONSTREAM_BACKEND_ORIGIN || '').trim().replace(/\/$/, '');
 if (backendOrigin) {
   const parsed = new URL(backendOrigin);
-  if (parsed.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(parsed.hostname)) {
+  if (parsed.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)) {
     throw new Error('ONSTREAM_BACKEND_ORIGIN must use HTTPS outside local development.');
   }
   if (parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== '/') {
@@ -21,7 +22,7 @@ for (const output of outputs) {
   await rm(output, { recursive: true, force: true });
   await mkdir(output, { recursive: true, mode: 0o755 });
   await chmod(output, 0o755);
-  for (const file of files) {
+  for (const file of staticFiles) {
     const destination = resolve(output, file);
     await copyFile(resolve(source, file), destination);
     await chmod(destination, 0o644);
@@ -29,5 +30,15 @@ for (const output of outputs) {
   const configPath = resolve(output, 'app-config.js');
   await writeFile(configPath, configScript, 'utf8');
   await chmod(configPath, 0o644);
+  await build({
+    entryPoints: [resolve(source, 'onstream-client.js')],
+    outfile: resolve(output, 'onstream-client.js'),
+    bundle: true,
+    platform: 'browser',
+    format: 'esm',
+    target: 'es2020',
+    minify: process.env.NODE_ENV === 'production',
+    logLevel: 'warning'
+  });
 }
-console.log(`Bundled ${files.length} app files plus runtime origin config into dist/ and public/.`);
+console.log(`Bundled the OnStream client and static shell into dist/ and public/.`);

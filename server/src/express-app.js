@@ -30,7 +30,11 @@ export function createApp({ serveClient = !process.env.VERCEL, staticDir = clien
   if (!hosted) app.use(cors());
   else if (config.allowedOrigins.length) app.use(cors({ origin: config.allowedOrigins }));
   app.use(express.json({ limit: '256kb' }));
-  if (config.env !== 'test') app.use(morgan('combined'));
+  if (config.env !== 'test') {
+    app.use(morgan('combined', {
+      skip: (req) => String(req.originalUrl || '').startsWith('/api/auth/google/'),
+    }));
+  }
   app.use('/api', createRateLimiter({ limit: 120, windowMs: 60_000 }), routes);
   if (serveClient) app.use(express.static(staticDir, { index: 'index.html' }));
   app.get('/favicon.ico', (req, res) => res.status(204).end());

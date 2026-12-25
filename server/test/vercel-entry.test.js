@@ -6,6 +6,10 @@ import { readFile } from 'node:fs/promises';
 process.env.NODE_ENV = 'test';
 process.env.VERCEL = '1';
 process.env.AUTH_SECRET = '';
+process.env.GOOGLE_CLIENT_ID = 'vercel-test.apps.googleusercontent.com';
+process.env.GOOGLE_CLIENT_SECRET = 'vercel-test-google-secret';
+process.env.GOOGLE_REDIRECT_URI = 'https://onstream-ui.vercel.app/api/auth/google/callback';
+process.env.ONSTREAM_GOOGLE_ALLOWED_EMAIL = 'tadi0781@gmail.com';
 process.env.TMDB_ENABLED = 'false';
 process.env.UPSTREAM_ENABLED = 'false';
 process.env.PROXY_ENABLED = 'false';
@@ -15,7 +19,7 @@ const close = async (server) => {
   await new Promise((resolve) => server.close(resolve));
 };
 
-test('hosted Vercel backend entrypoint serves the browser app and keeps health available without AUTH_SECRET', async (t) => {
+test('hosted Vercel backend serves the browser app and requires a valid auth secret for protected routes', async (t) => {
   const { default: app } = await import('../src/index.js');
   assert.equal(typeof app, 'function');
   const server = http.createServer(app);
@@ -42,19 +46,21 @@ test('hosted Vercel backend entrypoint serves the browser app and keeps health a
     assert.ok((await response.text()).length > 0, `${asset} should not be empty`);
   }
 
-  const token = await fetch(`${origin}/api/auth/token`, { method: 'POST' });
-  assert.equal(token.status, 503);
-  assert.equal((await token.json()).error.code, 'AUTH_NOT_CONFIGURED');
   const { config } = await import('../src/config.js');
   const originalSecret = config.authSecret;
   try {
+    const verifyWithoutSecret = await fetch(`${origin}/api/auth/verify`);
+    assert.equal(verifyWithoutSecret.status, 503);
+    assert.equal((await verifyWithoutSecret.json()).error.code, 'AUTH_NOT_CONFIGURED');
+
     config.authSecret = 'too-short';
-    const shortSecretToken = await fetch(`${origin}/api/auth/token`, { method: 'POST' });
-    assert.equal(shortSecretToken.status, 503);
-    assert.equal((await shortSecretToken.json()).error.code, 'AUTH_NOT_CONFIGURED');
+    const verifyWithShortSecret = await fetch(`${origin}/api/auth/verify`);
+    assert.equal(verifyWithShortSecret.status, 503);
+    assert.equal((await verifyWithShortSecret.json()).error.code, 'AUTH_NOT_CONFIGURED');
   } finally {
     config.authSecret = originalSecret;
   }
+
   const playback = await fetch(`${origin}/api/streams/resolve`);
   assert.equal(playback.status, 503);
   assert.equal((await playback.json()).error.code, 'AUTH_NOT_CONFIGURED');

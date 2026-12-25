@@ -24,6 +24,19 @@
     },
     "withGlobalTauri": true
   },
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": ["onstream"],
+          "appLink": false
+        }
+      ],
+      "desktop": {
+        "schemes": ["onstream"]
+      }
+    }
+  },
   "bundle": {
     "active": true,
     "icon": [

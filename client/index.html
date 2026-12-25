@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#08090c">
   <meta name="color-scheme" content="dark">
+  <meta name="description" content="OnStream live catalog app">
   <title>OnStream</title>
   <link rel="stylesheet" href="./styles.css">
 </head>
@@ -14,36 +15,40 @@
     <p class="eyebrow">ONSTREAM</p>
     <div id="loading-state" class="loading-state">
       <span class="spinner" aria-hidden="true"></span>
-      <h1>Connecting to OnStream</h1>
-      <p id="loading-message">Checking the secure backend and required runtime configuration…</p>
+      <h1>Preparing OnStream</h1>
+      <p id="loading-message">Checking secure connection and required runtime configuration…</p>
     </div>
     <div id="error-state" class="error-state" hidden>
       <div class="error-icon" aria-hidden="true">!</div>
       <h1>Backend is not ready</h1>
-      <p class="error-lead">OnStream stays on this screen until its backend is reachable and the required runtime configuration is valid.</p>
+      <p class="error-lead">OnStream needs a valid live backend configuration before it can continue.</p>
       <dl class="error-details">
         <div><dt>Phase</dt><dd id="error-phase">—</dd></div>
         <div><dt>Endpoint</dt><dd id="error-endpoint">—</dd></div>
         <div><dt>HTTP status</dt><dd id="error-status">Not received</dd></div>
         <div><dt>Details</dt><dd id="error-reason">—</dd></div>
       </dl>
-      <button id="retry-button" class="primary-button" type="button">Retry backend check</button>
+      <button id="retry-button" class="primary-button" type="button">Retry readiness check</button>
     </div>
   </section>
 
   <main id="application" class="application" hidden>
     <header class="topbar">
       <div class="brand-lockup"><span class="brand-mark small" aria-hidden="true">O</span><span>OnStream</span></div>
-      <button id="refresh-button" class="text-button" type="button">Refresh status</button>
+      <div class="header-actions">
+        <span id="connection-indicator" class="connection-indicator"><i></i> Live</span>
+        <button id="refresh-button" class="icon-button" type="button" aria-label="Refresh backend status" title="Refresh backend status">↻</button>
+      </div>
     </header>
     <section id="page-content" class="page-content" aria-live="polite"></section>
     <nav class="bottom-nav" aria-label="Primary navigation">
-      <button class="nav-button active" data-page="home" type="button">Home</button>
-      <button class="nav-button" data-page="search" type="button">Search</button>
-      <button class="nav-button" data-page="status" type="button">Status</button>
+      <button class="nav-button active" data-page="home" type="button"><span aria-hidden="true">⌂</span>Home</button>
+      <button class="nav-button" data-page="search" type="button"><span aria-hidden="true">⌕</span>Search</button>
+      <button class="nav-button" data-page="account" type="button"><span aria-hidden="true">◉</span>Account</button>
     </nav>
   </main>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <script src="./app-config.js"></script>
-  <script src="./onstream-client.js"></script>
+  <script type="module" src="./onstream-client.js"></script>
 </body>
 </html>

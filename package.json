@@ -7,7 +7,9 @@
   "engines": {
     "node": ">=22.0.0"
   },
-  "workspaces": ["server"],
+  "workspaces": [
+    "server"
+  ],
   "scripts": {
     "dev": "npm --workspace server run dev",
     "start": "npm --workspace server run start",
@@ -18,9 +20,12 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@tauri-apps/plugin-deep-link": "^2.6.3",
+    "@tauri-apps/plugin-opener": "^2.7.3",
     "express": "^4.21.2"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.13.1"
+    "@tauri-apps/cli": "^2.13.1",
+    "esbuild": "^0.28.2"
   }
 }

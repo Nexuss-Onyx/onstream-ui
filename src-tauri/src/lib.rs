@@ -1,3 +1,4 @@
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::StreamExt;
 use reqwest::{
     Client, Method, Url,
@@ -7,8 +8,10 @@ use reqwest::{
 use serde::Serialize;
 use serde_json::Value;
 use std::time::Duration;
+use tauri_plugin_onstream_profile::OnstreamProfileExt;
 
 const MAX_RESPONSE_BYTES: usize = 1_048_576;
+const MAX_PROFILE_BYTES: usize = 2_048;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,10 +50,12 @@ fn configured_backend_origin() -> Result<Url, String> {
 
 #[tauri::command]
 async fn backend_request(
+    app: tauri::AppHandle,
     path: String,
     method: Option<String>,
     body: Option<Value>,
     authorization: Option<String>,
+    mut client_profile: Option<Value>,
 ) -> Result<BackendResponse, String> {
     if !path.starts_with("/api/") || path.starts_with("//") || path.contains("..") {
         return Err("Backend requests must target a path under /api/.".to_string());
@@ -86,6 +91,24 @@ async fn backend_request(
             return Err("The authorization header is invalid.".to_string());
         }
         request = request.header(AUTHORIZATION, value);
+    }
+    if let Some(profile) = client_profile.as_mut() {
+        let runtime = app.onstream_profile().get_runtime_profile().map_err(|_| {
+            "Android runtime profile could not be read by the native bridge.".to_string()
+        })?;
+        let values = profile
+            .as_object_mut()
+            .ok_or_else(|| "The Android runtime profile must be a JSON object.".to_string())?;
+        values.insert("brand".into(), serde_json::json!(runtime.manufacturer));
+        values.insert("model".into(), serde_json::json!(runtime.model));
+        values.insert("os_version".into(), serde_json::json!(runtime.os_version));
+        values.insert("android_sdk".into(), serde_json::json!(runtime.sdk_int));
+        let bytes = serde_json::to_vec(&profile)
+            .map_err(|_| "The Android runtime profile could not be serialized.".to_string())?;
+        if bytes.is_empty() || bytes.len() > MAX_PROFILE_BYTES {
+            return Err("The Android runtime profile exceeds the client limit.".to_string());
+        }
+        request = request.header("x-onstream-client-profile", URL_SAFE_NO_PAD.encode(bytes));
     }
     if method == Method::POST {
         request = request
@@ -128,6 +151,9 @@ async fn backend_request(
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_onstream_profile::init())
         .invoke_handler(tauri::generate_handler![backend_request])
         .setup(|app| {
             if cfg!(debug_assertions) {
@@ -140,5 +166,5 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("error while building Tauri application");
+        .expect("error while running Tauri application");
 }

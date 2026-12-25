@@ -100,5 +100,5 @@ jobs:
 
             Tauri's current platform table lists Android 8+ as its current support baseline. Android 7/API 24 installation is targeted here, but runtime compatibility is not claimed; Tauri's Android 7 issue documents startup problems with older System WebView versions: https://github.com/tauri-apps/tauri/issues/8788
 
-            The app fetches and validates its required runtime configuration at startup. The current configuration document contains routing fields only; live catalog/search remains disabled until authorized server-side signing material is provisioned.
+            The app waits for the deployed backend, requires Google sign-in with the configured allowlisted account, and displays only live catalog data. Upstream signing and OAuth secrets stay server-side. Publish this APK only after the deployed authenticated search flow returns real catalog results; an upstream HTTP 403 still blocks release.
           files: src-tauri/gen/android/app/build/outputs/apk/**/*.apk

@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import {
   CLIENT_INFO_KEYS,
-  buildSyntheticClientInformation,
+  decodeClientInformationHeader,
   resolveClientInformation,
 } from '../src/providers/client-info.js';
 
@@ -13,72 +14,79 @@ const EXPECTED_KEYS = [
   'X-Family-Mode', 'X-Idle-Data', 'X-PM-Active', 'X-PM-Level', 'X-Play-Mode',
 ];
 
-test('synthetic client-info follows the APK serialized key order and OnStream app constants', () => {
-  assert.deepEqual(CLIENT_INFO_KEYS, EXPECTED_KEYS);
-  const profile = buildSyntheticClientInformation();
-  assert.deepEqual(Object.keys(profile), [
-    'package_name', 'version_name', 'version_code', 'os', 'os_version', 'install_ch',
-    'device_id', 'install_store', 'gaid', 'brand', 'model', 'system_language', 'net',
-    'region', 'timezone', 'sp_code',
-  ]);
-  assert.equal(profile.package_name, 'com.community.newroom');
-  assert.equal(profile.version_name, 'os.3.0.15.5000.03');
-  assert.equal(profile.version_code, 50050003);
-  assert.equal(profile.os, 'android');
-  assert.equal(profile.install_ch, 'ps');
-  assert.equal(profile.install_store, 'gp');
-  assert.equal(profile.os_version, 'unknown');
-  assert.equal(profile.brand, 'unknown');
-  assert.equal(profile.model, 'unknown');
-  assert.equal(profile.system_language, 'und');
-  assert.equal(profile.net, 'NETWORK_UNKNOWN');
-  assert.equal(profile.region, '');
-  assert.equal(profile.timezone, 'UTC');
-  assert.equal(profile.sp_code, '');
-  assert.match(profile.device_id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
-  assert.match(profile.gaid, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
-  assert.notEqual(profile.device_id, profile.gaid);
-});
-
-test('default profile makes a new device_id per request while retaining process-local synthetic gaid', () => {
-  const first = resolveClientInformation('');
-  const second = resolveClientInformation('');
-  assert.equal(first.source, 'apk-source-synthetic');
-  assert.equal(first.synthetic, true);
-  assert.notEqual(first.profile.device_id, second.profile.device_id);
-  assert.equal(first.profile.gaid, second.profile.gaid);
-  assert.equal(first.json, JSON.stringify(first.profile));
-});
-
-test('a server override must be a valid APK DTO and is normalized to known serialized fields', () => {
-  const synthetic = buildSyntheticClientInformation({ deviceId: 'server-device-id', gaid: 'server-gaid' });
-  const overridden = resolveClientInformation(JSON.stringify({
-    ...synthetic,
-    'X-Play-Mode': '2',
-    unexpected: 'rejected',
-  }));
-  assert.equal(overridden, null);
-
-  const valid = resolveClientInformation(JSON.stringify({ ...synthetic, 'X-Play-Mode': '2' }));
-  assert.equal(valid.source, 'server-override');
-  assert.equal(valid.synthetic, false);
-  assert.deepEqual(valid.profile, { ...synthetic, 'X-Play-Mode': '2' });
-  assert.equal(valid.json, JSON.stringify(valid.profile));
-  assert.equal(resolveClientInformation('{invalid'), null);
-  assert.equal(resolveClientInformation('x'.repeat(2049)), null);
-});
-
-test('client-info serializer escapes non-ASCII code units like the APK header factory', () => {
-  const profile = {
-    ...buildSyntheticClientInformation({ deviceId: 'device', gaid: 'gaid' }),
-    region: '中国',
-    brand: 'Écran',
+function profile(overrides = {}) {
+  return {
+    package_name: 'com.community.newroom',
+    version_name: 'os.3.0.15.5000.03',
+    version_code: 50050003,
+    os: 'android',
+    os_version: '7.1.2',
+    install_ch: 'ps',
+    device_id: 'A'.repeat(32),
+    install_store: 'ps',
+    gaid: '',
+    brand: 'Google',
+    model: 'Pixel 2',
+    system_language: 'en-US',
+    net: 'NETWORK_UNKNOWN',
+    region: 'US',
+    timezone: 'UTC',
+    sp_code: '',
+    android_sdk: 25,
+    ...overrides,
   };
-  const result = resolveClientInformation(JSON.stringify(profile));
-  assert.equal(result.profile.region, '中国');
-  assert.equal(JSON.parse(result.json).brand, 'Écran');
-  assert.ok(result.json.includes('\\u4e2d\\u56fd'));
-  assert.ok(result.json.includes('\\u00c9cran'));
-  assert.equal(result.json.includes('中国'), false);
-  assert.equal(result.json.includes('Écran'), false);
+}
+
+function header(value) {
+  return Buffer.from(JSON.stringify(value)).toString('base64url');
+}
+
+test('Android profile validation strips request-only SDK and produces a canonical profile hash', () => {
+  assert.deepEqual(CLIENT_INFO_KEYS, EXPECTED_KEYS);
+  const input = profile();
+  const resolved = resolveClientInformation(input);
+  assert.equal(resolved.source, 'validated-android-request');
+  assert.equal(resolved.synthetic, false);
+  assert.equal(resolved.androidSdk, 25);
+  assert.deepEqual(Object.keys(resolved.profile), EXPECTED_KEYS.slice(0, 16));
+  assert.equal(resolved.profile.package_name, 'com.community.newroom');
+  assert.equal(resolved.profile.version_name, 'os.3.0.15.5000.03');
+  assert.equal(resolved.profile.version_code, 50050003);
+  assert.equal(resolved.profile.os_version, '7.1.2');
+  assert.equal(Object.hasOwn(resolved.profile, 'android_sdk'), false);
+  assert.equal(resolved.json, JSON.stringify(resolved.profile));
+  assert.equal(resolved.profileHash, crypto.createHash('sha256').update(resolved.json).digest('hex'));
+
+  const decoded = decodeClientInformationHeader(header(input));
+  assert.deepEqual(decoded, resolved);
+});
+
+test('profile validator rejects missing, malformed, synthetic, and unexpected device values', () => {
+  assert.equal(resolveClientInformation(null), null);
+  assert.equal(resolveClientInformation({ ...profile(), unknown: 'value' }), null);
+  assert.equal(resolveClientInformation(profile({ android_sdk: 23 })), null);
+  assert.equal(resolveClientInformation(profile({ android_sdk: 101 })), null);
+  assert.equal(resolveClientInformation(profile({ version_code: 1 })), null);
+  assert.equal(resolveClientInformation(profile({ package_name: 'other.app' })), null);
+  assert.equal(resolveClientInformation(profile({ install_store: 'gp' })), null);
+  assert.equal(resolveClientInformation(profile({ device_id: 'unknown' })), null);
+  assert.equal(resolveClientInformation(profile({ gaid: 'not-a-gaid' })), null);
+  assert.equal(resolveClientInformation(profile({ os_version: 'unknown' })), null);
+  assert.equal(resolveClientInformation(profile({ brand: 'generic' })), null);
+  assert.equal(resolveClientInformation(profile({ model: 'generic_x86' })), null);
+  assert.equal(resolveClientInformation(profile({ system_language: 'und' })), null);
+  assert.equal(resolveClientInformation(profile({ timezone: 'Invalid/Zone' })), null);
+  assert.equal(resolveClientInformation(profile({ net: 'fake-network' })), null);
+  assert.equal(decodeClientInformationHeader('bad+base64/'), null);
+  assert.equal(decodeClientInformationHeader(header({ ...profile(), unknown: true })), null);
+});
+
+test('profile serializer escapes non-ASCII header characters without changing their values', () => {
+  const resolved = resolveClientInformation(profile({ brand: 'Écran', model: 'Pixel 一', system_language: 'fr-FR' }));
+  assert.equal(resolved.profile.brand, 'Écran');
+  assert.equal(JSON.parse(resolved.json).model, 'Pixel 一');
+  assert.ok(resolved.json.includes('\\u00c9cran'));
+  assert.ok(resolved.json.includes('\\u4e00'));
+  assert.equal(resolved.json.includes('Écran'), false);
+  assert.equal(resolved.json.includes('一'), false);
 });

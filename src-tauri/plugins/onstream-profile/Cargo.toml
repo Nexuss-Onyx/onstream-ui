@@ -1,0 +1,17 @@
+[package]
+name = "tauri-plugin-onstream-profile"
+version = "0.1.0"
+authors = ["Nexuss Onyx"]
+description = "Minimal Android runtime profile provider for OnStream"
+edition = "2024"
+rust-version = "1.94"
+exclude = ["/examples", "/dist-js", "/guest-js", "/node_modules"]
+links = "tauri-plugin-onstream-profile"
+
+[dependencies]
+tauri = { version = "2" }
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

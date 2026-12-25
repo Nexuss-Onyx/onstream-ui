@@ -20,7 +20,7 @@ export function recordHealth(provider, ok) {
  * Order: authorized upstream play-info -> upstream resource fallback.
  * Every returned URL is subject to PROXY_ALLOWED_HOSTS when proxied.
  */
-export async function resolveStreams({ id, provider = null, season, episode, quality, purpose = 'playback' }) {
+export async function resolveStreams({ id, provider = null, season, episode, quality, purpose = 'playback', clientProfile }) {
   if (!id) throw badRequest('id is required');
   const hasOperatorUpstream = config.upstream.enabled && config.upstream.baseUrls.length > 0;
   const hasRuntimeConfig = hasOperatorUpstream ? false : await upstreamProvider.ensureReady();
@@ -34,7 +34,7 @@ export async function resolveStreams({ id, provider = null, season, episode, qua
 
   if (config.upstream.catalogPaths.playInfo || hasRuntimeConfig) {
     try {
-      const info = await upstreamProvider.playInfo({ id, season, episode });
+      const info = await upstreamProvider.playInfo({ id, season, episode, clientProfile });
       candidates.push(...streamsFromUpstream(info, selected.id));
       const inlineSubs = info?.captions || info?.subtitles || info?.ext_captions || [];
       if (inlineSubs.length && candidates.length) {
@@ -50,7 +50,7 @@ export async function resolveStreams({ id, provider = null, season, episode, qua
 
   if (!candidates.length && (config.upstream.catalogPaths.resource || hasRuntimeConfig)) {
     try {
-      const res = await upstreamProvider.resource({ id, season, episode, resolution: quality });
+      const res = await upstreamProvider.resource({ id, season, episode, resolution: quality, clientProfile });
       candidates.push(...streamsFromUpstream(res, selected.id));
       const subs = res?.captions || res?.ext_captions || [];
       if (subs.length && candidates.length) {
@@ -88,12 +88,12 @@ export async function resolveStreams({ id, provider = null, season, episode, qua
   };
 }
 
-export async function resolveSubtitles({ id, streamId, resourceId, season, episode, provider }) {
+export async function resolveSubtitles({ id, streamId, resourceId, season, episode, provider, clientProfile }) {
   const hasOperatorUpstream = config.upstream.enabled && config.upstream.baseUrls.length > 0;
   const hasRuntimeConfig = hasOperatorUpstream ? false : await upstreamProvider.ensureReady();
   if (!config.upstream.catalogPaths.captions && !hasRuntimeConfig) {
     throw providerNotConfigured('captions', 'The runtime config has not supplied an authorized captions connection');
   }
-  const tracks = await upstreamProvider.captions({ id, streamId, resourceId, season, episode });
+  const tracks = await upstreamProvider.captions({ id, streamId, resourceId, season, episode, clientProfile });
   return { id: String(id), provider: provider || upstreamProvider.id, tracks };
 }

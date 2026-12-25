@@ -50,7 +50,7 @@ function decodeGatewaySecret(value) {
 }
 
 function runtimeRequestReady() {
-  return Boolean(decodeGatewaySecret(u().gatewaySecretB64) && resolveClientInformation(u().clientInformationJson));
+  return Boolean(decodeGatewaySecret(u().gatewaySecretB64));
 }
 
 function pathFrom(template, vars) {
@@ -190,16 +190,20 @@ function dynamicRequest(operation, vars) {
   return { query, body };
 }
 
-async function activeUpstream() {
+async function activeUpstream(requestProfile) {
   const c = u();
   if (manualReady()) return { ...c, dynamic: false };
   const runtime = await loadRuntimeConfig();
   if (!runtime) {
     throw providerNotConfigured('OnStream runtime configuration', 'GET /v2/client-config did not return the observed routing-document schema');
   }
-  const clientInformation = resolveClientInformation(c.clientInformationJson);
-  if (!decodeGatewaySecret(c.gatewaySecretB64) || !clientInformation) {
-    throw providerNotConfigured('OnStream BFF requests', 'Server-side signing material is required; a supplied client-info override must match the APK DTO');
+  const clientInformation = resolveClientInformation(requestProfile);
+  const signingSecret = decodeGatewaySecret(c.gatewaySecretB64);
+  if (!signingSecret || !clientInformation) {
+    const reasons = [];
+    if (!signingSecret) reasons.push('valid server-side signing material is required');
+    if (!clientInformation) reasons.push('a valid Android runtime profile is required for this request');
+    throw providerNotConfigured('OnStream BFF requests', reasons.join('; '));
   }
   return {
     ...c,
@@ -215,13 +219,14 @@ async function activeUpstream() {
     clientInformation: clientInformation.json,
     clientInfoSource: clientInformation.source,
     clientInfoSynthetic: clientInformation.synthetic,
+    clientInfoProfileHash: clientInformation.profileHash,
     authorizationToken: c.authorizationToken,
     dynamic: true,
   };
 }
 
-async function call(template, vars = {}, method = 'GET', body = undefined, operation = '') {
-  const c = await activeUpstream();
+async function call(template, vars = {}, method = 'GET', body = undefined, operation = '', requestProfile = null) {
+  const c = await activeUpstream(requestProfile);
   const dynamic = c.dynamic;
   if (dynamic && !DYNAMIC_METHODS[operation]) {
     throw providerNotConfigured(operation || 'OnStream operation', 'This operation is not enabled in runtime-config mode because its request contract is incomplete');
@@ -346,20 +351,20 @@ export const upstreamProvider = {
     const data = await call(u().catalogPaths.trending, { page, timeWindow }, u().methods.trending, undefined, 'trending');
     return normalizePage(unwrap(data), this.id, page);
   },
-  async search({ query, page = 1, ...filters }) {
-    const data = await call(u().catalogPaths.search, { query, page, ...filters }, u().methods.search, undefined, 'search');
+  async search({ query, page = 1, clientProfile, ...filters }) {
+    const data = await call(u().catalogPaths.search, { query, page, ...filters }, u().methods.search, undefined, 'search', clientProfile);
     return normalizePage(unwrap(data), this.id, page);
   },
-  async suggest({ keyword, limit = 10 }) {
-    const data = await call(u().catalogPaths.suggest, { keyword, limit }, 'GET', undefined, 'suggest');
+  async suggest({ keyword, limit = 10, clientProfile }) {
+    const data = await call(u().catalogPaths.suggest, { keyword, limit }, 'GET', undefined, 'suggest', clientProfile);
     return { suggestions: unwrap(data) };
   },
-  async detail({ id, mediaType, season, episode }) {
-    const data = await call(u().catalogPaths.detail, { id, mediaType, season, episode }, u().methods.detail, undefined, 'detail');
+  async detail({ id, mediaType, season, episode, clientProfile }) {
+    const data = await call(u().catalogPaths.detail, { id, mediaType, season, episode }, u().methods.detail, undefined, 'detail', clientProfile);
     return normalizeDynamicDetail(data, this.id);
   },
-  async seasonInfo({ id }) {
-    const data = await call(u().catalogPaths.seasonInfo, { id }, 'GET', undefined, 'seasonInfo');
+  async seasonInfo({ id, clientProfile }) {
+    const data = await call(u().catalogPaths.seasonInfo, { id }, 'GET', undefined, 'seasonInfo', clientProfile);
     return data?.data || data;
   },
   async recommendations({ id, page = 1 }) {
@@ -367,16 +372,16 @@ export const upstreamProvider = {
     const data = await call(u().catalogPaths.recommendations, { id, page }, u().methods.recommendations, undefined, 'recommendations');
     return normalizePage(unwrap(data), this.id, page);
   },
-  async playInfo({ id, season, episode, streamId }) {
-    const data = await call(u().catalogPaths.playInfo, { id, season, episode, streamId }, u().methods.playInfo, undefined, 'playInfo');
+  async playInfo({ id, season, episode, streamId, clientProfile }) {
+    const data = await call(u().catalogPaths.playInfo, { id, season, episode, streamId }, u().methods.playInfo, undefined, 'playInfo', clientProfile);
     return data?.data || data;
   },
-  async resource({ id, season, episode, resourceId, resolution, page = 1 }) {
-    const data = await call(u().catalogPaths.resource, { id, season, episode, resourceId, resolution, page }, u().methods.resource, undefined, 'resource');
+  async resource({ id, season, episode, resourceId, resolution, page = 1, clientProfile }) {
+    const data = await call(u().catalogPaths.resource, { id, season, episode, resourceId, resolution, page }, u().methods.resource, undefined, 'resource', clientProfile);
     return data?.data || data;
   },
-  async captions({ id, season, episode, streamId, resourceId }) {
-    const data = await call(u().catalogPaths.captions, { id, season, episode, streamId, resourceId }, u().methods.captions, undefined, 'captions');
+  async captions({ id, season, episode, streamId, resourceId, clientProfile }) {
+    const data = await call(u().catalogPaths.captions, { id, season, episode, streamId, resourceId }, u().methods.captions, undefined, 'captions', clientProfile);
     return unwrap(data).map(normalizeSubtitle).filter(Boolean);
   },
 };

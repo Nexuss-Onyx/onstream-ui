@@ -1,11 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "enables the default permissions",
-  "windows": [
-    "main"
-  ],
+  "description": "Allows the app shell, OnStream OAuth callback handling, external Google sign-in, and minimal Android profile retrieval.",
+  "windows": ["main"],
   "permissions": [
-    "core:default"
+    "core:default",
+    "deep-link:default",
+    "opener:allow-open-url",
+    "onstream-profile:allow-get-runtime-profile"
   ]
 }

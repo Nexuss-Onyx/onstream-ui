@@ -2,9 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
+import { clientProfileHeader, issueTestGoogleToken, requestHeaders } from './helpers/onstream-auth.js';
 
 process.env.NODE_ENV = 'test';
-process.env.AUTH_SECRET = '';
+process.env.AUTH_SECRET = 'runtime-test-auth-secret-with-at-least-thirty-two-characters';
+process.env.GOOGLE_CLIENT_ID = 'runtime-test.apps.googleusercontent.com';
+process.env.GOOGLE_CLIENT_SECRET = 'runtime-test-google-secret';
+process.env.GOOGLE_REDIRECT_URI = 'https://onstream-ui.vercel.app/api/auth/google/callback';
+process.env.ONSTREAM_GOOGLE_ALLOWED_EMAIL = 'tadi0781@gmail.com';
 process.env.TMDB_ENABLED = 'false';
 process.env.TMDB_API_KEY = '';
 process.env.UPSTREAM_ENABLED = 'false';
@@ -29,7 +34,11 @@ const routingDocument = () => ({
   update_config_v2: {},
 });
 
-test('runtime routing document stays redacted and source-shaped BFF requests are bounded', async (t) => {
+function profileHeader(overrides = {}) {
+  return { 'x-onstream-client-profile': clientProfileHeader(overrides) };
+}
+
+test('runtime routing and signed API require the allowlisted Google token and validated Android profile', async (t) => {
   const gatewaySecret = 'runtime-test-gateway-secret';
   const seen = [];
   let configRequestCount = 0;
@@ -72,7 +81,7 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
       }
       if (url.pathname === '/wefeed-mobile-bff/subject-api/get') {
         res.setHeader('content-type', 'application/json');
-        return res.end(JSON.stringify({ data: { subjectId: '7123456789', name: 'Dynamic Title', synopsis: 'Detail from local mock' } }));
+        return res.end(JSON.stringify({ data: { subjectId: '7123456789', name: 'Dynamic Title', synopsis: 'Detail from local test fixture' } }));
       }
       if (url.pathname === '/wefeed-mobile-bff/subject-api/play-info') {
         res.setHeader('content-type', 'application/json');
@@ -95,22 +104,31 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
   process.env.UPSTREAM_RUNTIME_CONFIG_URL = `http://127.0.0.1:${mockPort}/v2/client-config`;
 
   const { config } = await import('../src/config.js');
-  const { clearRuntimeConfigCache } = await import('../src/providers/runtime-config.js');
-  const { loadRuntimeConfig } = await import('../src/providers/runtime-config.js');
+  const { clearRuntimeConfigCache, loadRuntimeConfig } = await import('../src/providers/runtime-config.js');
   const { NATIVE_RUNTIME_BFF_BASE_URL, selectRuntimeBffBaseUrl } = await import('../src/providers/upstream.js');
   const { createApp } = await import('../src/index.js');
   const server = http.createServer(createApp());
   const port = await listen(server);
   const base = `http://127.0.0.1:${port}`;
-  const get = async (path) => {
-    const response = await fetch(`${base}${path}`);
+  const token = await issueTestGoogleToken();
+  const headers = requestHeaders({ token });
+  const get = async (path, requestHeadersOverride = headers) => {
+    const response = await fetch(`${base}${path}`, { headers: requestHeadersOverride });
+    return { status: response.status, headers: response.headers, body: await response.json() };
+  };
+  const post = async (path, body, requestHeadersOverride = {}) => {
+    const response = await fetch(`${base}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...requestHeadersOverride },
+      body: JSON.stringify(body),
+    });
     return { status: response.status, headers: response.headers, body: await response.json() };
   };
   t.after(async () => { await close(server); await close(mock); });
 
   const [bootstrapA, bootstrapB] = await Promise.all([
-    get('/api/bootstrap?refresh=1'),
-    get('/api/bootstrap?refresh=1'),
+    get('/api/bootstrap?refresh=1', {}),
+    get('/api/bootstrap?refresh=1', {}),
   ]);
   for (const bootstrap of [bootstrapA, bootstrapB]) {
     assert.equal(bootstrap.status, 200);
@@ -122,6 +140,7 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
       'configVersion', 'fallbackApi', 'media_resolution', 'update_config_source', 'update_config_v2',
     ]);
     assert.equal(bootstrap.body.ready, true);
+    assert.equal(bootstrap.body.auth.googleConfigured, true);
     assert.equal(JSON.stringify(bootstrap.body).includes(gatewaySecret), false);
     assert.equal(JSON.stringify(bootstrap.body).includes('must-not-be-used'), false);
   }
@@ -132,19 +151,52 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
   assert.equal(selectRuntimeBffBaseUrl(runtime.configBaseUrl, 'production'), NATIVE_RUNTIME_BFF_BASE_URL);
   assert.equal(selectRuntimeBffBaseUrl(runtime.configBaseUrl, 'test'), runtime.configBaseUrl);
 
-  const providers = await get('/api/providers');
+  const providers = await get('/api/providers', {});
   const runtimeProvider = providers.body.providers.find((item) => item.id === 'authorized-upstream');
   assert.equal(runtimeProvider.ready, true);
   assert.ok(runtimeProvider.capabilities.includes('search'));
   assert.ok(runtimeProvider.capabilities.includes('detail'));
   assert.equal(runtimeProvider.capabilities.includes('trending'), false);
 
-  const search = await get('/api/catalog/search?provider=authorized-upstream&query=Dynamic%20Title');
+  const authStartBody = { codeVerifier: 'V'.repeat(43), handoffChallenge: 'C'.repeat(43) };
+  const authStartMissingProfile = await post('/api/auth/google/start', authStartBody);
+  assert.equal(authStartMissingProfile.status, 400);
+  const authStart = await post('/api/auth/google/start', authStartBody, profileHeader());
+  assert.equal(authStart.status, 200);
+  assert.equal(new URL(authStart.body.authorizationUrl).searchParams.get('client_id'), process.env.GOOGLE_CLIENT_ID);
+  const exchangeMissingProfile = await post('/api/auth/google/exchange', { handoff: 'x', handoffVerifier: 'V'.repeat(43) });
+  assert.equal(exchangeMissingProfile.status, 400);
+  const removedTokenEndpoint = await post('/api/auth/token', {});
+  assert.equal(removedTokenEndpoint.status, 404);
+
+  const anonymous = await get('/api/catalog/search?provider=authorized-upstream&query=anonymous', profileHeader());
+  assert.equal(anonymous.status, 401);
+  assert.match(anonymous.body.error.message, /token/i);
+  const wrongAccountToken = await issueTestGoogleToken({ email: 'other@example.com' });
+  const wrongAccount = await get('/api/catalog/search?provider=authorized-upstream&query=wrong-account', requestHeaders({ token: wrongAccountToken }));
+  assert.equal(wrongAccount.status, 403);
+  const missingProfile = await get('/api/catalog/search?provider=authorized-upstream&query=missing-profile', { authorization: `Bearer ${token}` });
+  assert.equal(missingProfile.status, 400);
+  assert.equal(missingProfile.body.error.code, 'BAD_REQUEST');
+  const invalidProfile = await get('/api/catalog/search?provider=authorized-upstream&query=invalid-profile', requestHeaders({ token, profile: { android_sdk: 23 } }));
+  assert.equal(invalidProfile.status, 400);
+
+  const searchPath = '/api/catalog/search?provider=authorized-upstream&query=Dynamic%20Title';
+  const search = await get(searchPath);
   assert.equal(search.status, 200);
+  assert.equal(search.headers.get('cache-control').includes('no-store'), true);
   assert.equal(search.body.results[0].id, '7123456789');
   assert.equal(search.body.results[0].title, 'Dynamic Title');
   assert.equal(search.body.results[0].externalIds.tmdb, null);
-  const searchCall = seen.find((item) => item.path.endsWith('/search/v2'));
+  const searchAgain = await get(searchPath);
+  assert.equal(searchAgain.status, 200);
+  assert.equal(seen.filter((item) => item.path.endsWith('/search/v2')).length, 1, 'same profile and query use the scoped server cache');
+  const otherProfile = requestHeaders({ token, profile: { device_id: 'B'.repeat(32) } });
+  const profileIsolated = await get(searchPath, otherProfile);
+  assert.equal(profileIsolated.status, 200);
+  const sameQueryCalls = seen.filter((item) => item.path.endsWith('/search/v2'));
+  assert.equal(sameQueryCalls.length, 2, 'a second Android profile gets an isolated cache entry');
+  const searchCall = sameQueryCalls[0];
   assert.equal(searchCall.method, 'POST');
   assert.deepEqual(searchCall.query, {}, 'native search helper removes the host selector before dispatch');
   assert.deepEqual(searchCall.body, { keyword: 'Dynamic Title', page: 1, perPage: 10 });
@@ -157,10 +209,10 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
   assert.equal(clientInfo.package_name, 'com.community.newroom');
   assert.equal(clientInfo.version_name, 'os.3.0.15.5000.03');
   assert.equal(clientInfo.version_code, 50050003);
-  assert.equal(clientInfo.os_version, 'unknown');
+  assert.equal(clientInfo.os_version, '7.1.2');
   assert.equal(clientInfo.net, 'NETWORK_UNKNOWN');
-  assert.match(clientInfo.device_id, /^[0-9a-f-]{36}$/i);
-  assert.match(clientInfo.gaid, /^[0-9a-f-]{36}$/i);
+  assert.equal(clientInfo.device_id, 'A'.repeat(32));
+  assert.equal(clientInfo.gaid, '');
   assert.equal(searchCall.headers['user-agent'], 'okhttp/4.12.0');
   assert.equal(searchCall.headers['x-play-mode'], '2');
   assert.equal(searchCall.headers['x-family-mode'], '0');
@@ -200,7 +252,7 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
   const detail = await get('/api/catalog/detail/7123456789?provider=authorized-upstream&mediaType=movie');
   assert.equal(detail.status, 200);
   assert.equal(detail.body.id, '7123456789');
-  assert.equal(detail.body.overview, 'Detail from local mock');
+  assert.equal(detail.body.overview, 'Detail from local test fixture');
   const detailCall = seen.find((item) => item.path.endsWith('/subject-api/get'));
   assert.deepEqual(detailCall.query, { host: 'moviebox.ph', subjectId: '7123456789', se: '0' });
 
@@ -221,14 +273,21 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
   const captionsCall = seen.find((item) => item.path.endsWith('/subject-api/get-stream-captions'));
   assert.deepEqual(captionsCall.query, { host: 'moviebox.ph', subjectId: '7123456789', streamId: 'stream-1' });
 
+  const verifyWithoutProfile = await get('/api/auth/verify', { authorization: `Bearer ${token}` });
+  assert.equal(verifyWithoutProfile.status, 400);
+  const verify = await get('/api/auth/verify', requestHeaders({ token }));
+  assert.equal(verify.status, 200);
+  assert.equal(verify.headers.get('cache-control').includes('no-store'), true);
+  assert.equal(verify.body.claims.email, 'tadi0781@gmail.com');
+
   const requestCountBeforeMissingSecret = seen.filter((item) => item.path.includes('/wefeed-mobile-bff/')).length;
   const savedGatewaySecret = config.upstream.gatewaySecretB64;
   config.upstream.gatewaySecretB64 = '';
-  const missingSecret = await get('/api/catalog/search?provider=authorized-upstream&query=server-secret-required');
-  assert.equal(missingSecret.status, 503);
-  assert.match(missingSecret.body.error.message, /not configured/i);
+  const missingSecretResponse = await get('/api/catalog/search?provider=authorized-upstream&query=server-secret-required');
+  assert.equal(missingSecretResponse.status, 503);
+  assert.match(missingSecretResponse.body.error.message, /not configured/i);
   assert.equal(seen.filter((item) => item.path.includes('/wefeed-mobile-bff/')).length, requestCountBeforeMissingSecret);
-  assert.equal(JSON.stringify(missingSecret.body).includes(gatewaySecret), false);
+  assert.equal(JSON.stringify(missingSecretResponse.body).includes(gatewaySecret), false);
   config.upstream.gatewaySecretB64 = savedGatewaySecret;
 
   const unsupportedRoutes = [
@@ -246,7 +305,7 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
   for (const mode of ['wrong-schema', 'oversize', 'redirect']) {
     clearRuntimeConfigCache();
     responseMode = mode;
-    const response = await get('/api/bootstrap?refresh=1');
+    const response = await get('/api/bootstrap?refresh=1', {});
     assert.equal(response.status, 200);
     assert.equal(response.body.runtimeConfig.available, false);
     assert.equal(response.body.ready, false);
