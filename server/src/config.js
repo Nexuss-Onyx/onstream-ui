@@ -28,16 +28,6 @@ function validBase64Secret(value) {
   }
 }
 
-function validClientInfoJson(value) {
-  if (typeof value !== 'string' || !value || value.length > 2048) return false;
-  try {
-    const parsed = JSON.parse(value);
-    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
-  } catch {
-    return false;
-  }
-}
-
 export const config = {
   port: int(process.env.PORT, 8787),
   host: process.env.HOST || '0.0.0.0',
@@ -114,8 +104,7 @@ export const config = {
 export function publicConfig() {
   const runtimeBootstrapEnabled = config.upstream.runtimeConfigEnabled;
   const operatorUpstreamReady = config.upstream.enabled && config.upstream.baseUrls.length > 0;
-  const runtimeRequestConfigured = validBase64Secret(config.upstream.gatewaySecretB64)
-    && validClientInfoJson(config.upstream.clientInformationJson);
+  const runtimeRequestConfigured = validBase64Secret(config.upstream.gatewaySecretB64);
   return {
     name: 'MoviesPro',
     version: '1.0.0',

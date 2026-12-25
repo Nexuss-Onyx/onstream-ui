@@ -5,6 +5,7 @@ import { providerNotConfigured, badRequest } from '../errors.js';
 import { fetchJsonFailover } from '../utils/http.js';
 import { normalizePage, normalizeTitle, normalizeStream, normalizeSubtitle } from '../engine/normalize.js';
 import { loadRuntimeConfig, runtimeConfigStatus } from './runtime-config.js';
+import { resolveClientInformation } from './client-info.js';
 
 const u = () => config.upstream;
 const DYNAMIC_PATHS = {
@@ -31,17 +32,6 @@ const QUERY_VARS = new Set(['id', 'query', 'season', 'episode', 'page', 'resourc
 
 const manualReady = () => u().enabled && u().baseUrls.length > 0;
 
-function validClientInformation(value) {
-  if (typeof value !== 'string' || !value || value.length > 2048) return '';
-  try {
-    const parsed = JSON.parse(value);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '';
-    return JSON.stringify(parsed);
-  } catch {
-    return '';
-  }
-}
-
 function decodeGatewaySecret(value) {
   if (typeof value !== 'string' || !value || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(value)) return null;
   try {
@@ -54,7 +44,7 @@ function decodeGatewaySecret(value) {
 }
 
 function runtimeRequestReady() {
-  return Boolean(decodeGatewaySecret(u().gatewaySecretB64) && validClientInformation(u().clientInformationJson));
+  return Boolean(decodeGatewaySecret(u().gatewaySecretB64) && resolveClientInformation(u().clientInformationJson));
 }
 
 function pathFrom(template, vars) {
@@ -78,7 +68,7 @@ function buildHeaders(method, path, c) {
     const signedPath = path.startsWith('/') ? path : `/${path}`;
     const digest = crypto.createHmac('md5', secret)
       .update(`${method.toUpperCase()}\n${signedPath}`)
-      .digest('hex');
+      .digest('base64');
     headers['x-tr-signature'] = `${timestamp}|2|${digest}`;
 
     if (c.authorizationToken) {
@@ -173,9 +163,9 @@ async function activeUpstream() {
   if (!runtime) {
     throw providerNotConfigured('OnStream runtime configuration', 'GET /v2/client-config did not return the observed routing-document schema');
   }
-  const clientInformation = validClientInformation(c.clientInformationJson);
+  const clientInformation = resolveClientInformation(c.clientInformationJson);
   if (!decodeGatewaySecret(c.gatewaySecretB64) || !clientInformation) {
-    throw providerNotConfigured('OnStream BFF requests', 'Server-side signing material and valid client-info JSON are required');
+    throw providerNotConfigured('OnStream BFF requests', 'Server-side signing material is required; a supplied client-info override must match the APK DTO');
   }
   return {
     ...c,
@@ -188,7 +178,9 @@ async function activeUpstream() {
     apiKeyValue: '',
     userAgent: 'okhttp/4.12.0',
     gatewaySecretB64: c.gatewaySecretB64,
-    clientInformation,
+    clientInformation: clientInformation.json,
+    clientInfoSource: clientInformation.source,
+    clientInfoSynthetic: clientInformation.synthetic,
     authorizationToken: c.authorizationToken,
     dynamic: true,
   };

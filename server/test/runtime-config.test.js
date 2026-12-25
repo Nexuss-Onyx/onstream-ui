@@ -12,7 +12,7 @@ process.env.UPSTREAM_BASE_URLS = '';
 process.env.UPSTREAM_RUNTIME_CONFIG_ENABLED = 'true';
 process.env.UPSTREAM_RUNTIME_CONFIG_URL = '';
 process.env.ONSTREAM_GATEWAY_SECRET = Buffer.from('runtime-test-gateway-secret').toString('base64');
-process.env.ONSTREAM_CLIENT_INFORMATION_JSON = JSON.stringify({ client: 'runtime-test' });
+process.env.ONSTREAM_CLIENT_INFORMATION_JSON = '';
 process.env.ONSTREAM_AUTHORIZATION_TOKEN = '';
 
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -31,7 +31,6 @@ const routingDocument = () => ({
 
 test('runtime routing document stays redacted and source-shaped BFF requests are bounded', async (t) => {
   const gatewaySecret = 'runtime-test-gateway-secret';
-  const clientInformation = JSON.stringify({ client: 'runtime-test' });
   const seen = [];
   let configRequestCount = 0;
   let responseMode = 'routing-document';
@@ -122,7 +121,6 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
     ]);
     assert.equal(bootstrap.body.ready, true);
     assert.equal(JSON.stringify(bootstrap.body).includes(gatewaySecret), false);
-    assert.equal(JSON.stringify(bootstrap.body).includes(clientInformation), false);
     assert.equal(JSON.stringify(bootstrap.body).includes('must-not-be-used'), false);
   }
   assert.equal(configRequestCount, 1, 'concurrent bootstrap requests share one config fetch');
@@ -143,7 +141,19 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
   assert.equal(searchCall.method, 'POST');
   assert.equal(searchCall.query.host, 'moviebox.ph');
   assert.deepEqual(searchCall.body, { keyword: 'Dynamic Title', page: 1, perPage: 10 });
-  assert.equal(searchCall.headers['x-client-info'], clientInformation);
+  const clientInfo = JSON.parse(searchCall.headers['x-client-info']);
+  assert.deepEqual(Object.keys(clientInfo), [
+    'package_name', 'version_name', 'version_code', 'os', 'os_version', 'install_ch',
+    'device_id', 'install_store', 'gaid', 'brand', 'model', 'system_language', 'net',
+    'region', 'timezone', 'sp_code',
+  ]);
+  assert.equal(clientInfo.package_name, 'com.community.newroom');
+  assert.equal(clientInfo.version_name, 'os.3.0.15.5000.03');
+  assert.equal(clientInfo.version_code, 50050003);
+  assert.equal(clientInfo.os_version, 'unknown');
+  assert.equal(clientInfo.net, 'NETWORK_UNKNOWN');
+  assert.match(clientInfo.device_id, /^[0-9a-f-]{36}$/i);
+  assert.match(clientInfo.gaid, /^[0-9a-f-]{36}$/i);
   assert.equal(searchCall.headers['user-agent'], 'okhttp/4.12.0');
   assert.equal(searchCall.headers['x-play-mode'], '2');
   assert.equal(searchCall.headers['x-family-mode'], '0');
@@ -152,7 +162,7 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
   const [timestamp, version, signature] = searchCall.headers['x-tr-signature'].split('|');
   const expectedSignature = crypto.createHmac('md5', gatewaySecret)
     .update('POST\n/wefeed-mobile-bff/subject-api/search/v2')
-    .digest('hex');
+    .digest('base64');
   assert.match(timestamp, /^\d+$/);
   assert.equal(version, '2');
   assert.equal(signature, expectedSignature);
@@ -184,14 +194,15 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
   const captionsCall = seen.find((item) => item.path.endsWith('/subject-api/get-stream-captions'));
   assert.deepEqual(captionsCall.query, { host: 'moviebox.ph', subjectId: '7123456789', streamId: 'stream-1' });
 
-  const requestCountBeforeMissingInfo = seen.filter((item) => item.path.includes('/wefeed-mobile-bff/')).length;
-  config.upstream.clientInformationJson = '';
-  const missingInfo = await get('/api/catalog/search?provider=authorized-upstream&query=client-info-required');
-  assert.equal(missingInfo.status, 503);
-  assert.match(missingInfo.body.error.message, /not configured/);
-  assert.equal(seen.filter((item) => item.path.includes('/wefeed-mobile-bff/')).length, requestCountBeforeMissingInfo);
-  assert.equal(JSON.stringify(missingInfo.body).includes(gatewaySecret), false);
-  config.upstream.clientInformationJson = clientInformation;
+  const requestCountBeforeMissingSecret = seen.filter((item) => item.path.includes('/wefeed-mobile-bff/')).length;
+  const savedGatewaySecret = config.upstream.gatewaySecretB64;
+  config.upstream.gatewaySecretB64 = '';
+  const missingSecret = await get('/api/catalog/search?provider=authorized-upstream&query=server-secret-required');
+  assert.equal(missingSecret.status, 503);
+  assert.match(missingSecret.body.error.message, /not configured/i);
+  assert.equal(seen.filter((item) => item.path.includes('/wefeed-mobile-bff/')).length, requestCountBeforeMissingSecret);
+  assert.equal(JSON.stringify(missingSecret.body).includes(gatewaySecret), false);
+  config.upstream.gatewaySecretB64 = savedGatewaySecret;
 
   const unsupportedRoutes = [
     ['/api/catalog/discover?provider=authorized-upstream', '/subject-api/list'],
