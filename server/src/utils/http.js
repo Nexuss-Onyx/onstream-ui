@@ -3,9 +3,16 @@ import { upstreamError } from '../errors.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+function httpFailure(label, status) {
+  const error = upstreamError(label, status, 'upstream request failed');
+  error.upstreamStatus = status;
+  return error;
+}
+
 /**
- * High-performance HTTP client with per-request timeout, bounded retries,
- * failover across base URLs, and abort propagation.
+ * Bounded JSON HTTP client. Redirects are rejected rather than followed so an
+ * upstream cannot silently change the authorized host. Generic retries are
+ * operator-configurable; source-backed 429 retry is opt-in per BFF request.
  */
 export async function fetchJson(url, {
   method = 'GET',
@@ -13,10 +20,15 @@ export async function fetchJson(url, {
   body = undefined,
   timeoutMs = config.requestTimeoutMs,
   retries = config.maxRetries,
+  retry429Once = false,
   label = 'upstream',
 } = {}) {
-  let lastErr;
-  for (let attempt = 0; attempt <= retries; attempt++) {
+  const boundedRetries = Math.min(5, Math.max(0, Number.isInteger(retries) ? retries : 0));
+  let genericAttempt = 0;
+  let retried429 = false;
+  let lastStatus = 0;
+
+  while (genericAttempt <= boundedRetries) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -24,27 +36,42 @@ export async function fetchJson(url, {
         method,
         headers: { accept: 'application/json', ...headers },
         body,
+        redirect: 'manual',
         signal: controller.signal,
       });
       clearTimeout(timer);
+      lastStatus = res.status;
+
+      if (res.status >= 300 && res.status < 400) {
+        await res.body?.cancel().catch(() => {});
+        throw httpFailure(label, res.status);
+      }
+      if (res.status === 429 && retry429Once && !retried429) {
+        retried429 = true;
+        await res.body?.cancel().catch(() => {});
+        continue;
+      }
       if (!res.ok) {
-        if (res.status >= 400 && res.status < 500) {
-          throw upstreamError(label, res.status, 'upstream request failed');
-        }
+        await res.body?.cancel().catch(() => {});
+        if (res.status >= 400 && res.status < 500) throw httpFailure(label, res.status);
         throw new Error(`HTTP ${res.status}`);
       }
       return await res.json();
     } catch (err) {
       clearTimeout(timer);
-      lastErr = err;
       if (err instanceof Error && err.code === 'UPSTREAM_ERROR') throw err;
-      if (attempt < retries) await sleep(150 * 2 ** attempt);
+      if (genericAttempt >= boundedRetries) break;
+      await sleep(150 * 2 ** genericAttempt);
+      genericAttempt++;
     }
   }
-  throw upstreamError(label, 0, 'network or timeout failure');
+
+  const failure = upstreamError(label, lastStatus, 'network, timeout, or server failure');
+  if (lastStatus) failure.upstreamStatus = lastStatus;
+  throw failure;
 }
 
-/** Concurrently try ordered base URLs, returning the first successful JSON response. */
+/** Try explicitly configured bases in order, but never fail over on auth or rate-limit responses. */
 export async function fetchJsonFailover(bases, buildPath, opts = {}) {
   let lastErr;
   for (const base of bases) {
@@ -52,7 +79,8 @@ export async function fetchJsonFailover(bases, buildPath, opts = {}) {
       return await fetchJson(`${base.replace(/\/$/, '')}${buildPath(base)}`, opts);
     } catch (err) {
       lastErr = err;
+      if ([401, 403, 429].includes(err?.upstreamStatus)) throw err;
     }
   }
-  throw upstreamError(opts.label || 'upstream', 0, lastErr?.message || 'all hosts failed');
+  throw upstreamError(opts.label || 'upstream', lastErr?.upstreamStatus || 0, lastErr?.details?.message || 'all configured hosts failed');
 }

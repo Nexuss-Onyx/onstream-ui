@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { config } from '../config.js';
 import { providerNotConfigured, badRequest } from '../errors.js';
-import { fetchJson, fetchJsonFailover } from '../utils/http.js';
+import { fetchJsonFailover } from '../utils/http.js';
 import { normalizePage, normalizeTitle, normalizeStream, normalizeSubtitle } from '../engine/normalize.js';
 import { loadRuntimeConfig, runtimeConfigStatus } from './runtime-config.js';
 
@@ -31,17 +31,71 @@ const QUERY_VARS = new Set(['id', 'query', 'season', 'episode', 'page', 'resourc
 
 const manualReady = () => u().enabled && u().baseUrls.length > 0;
 
+function validClientInformation(value) {
+  if (typeof value !== 'string' || !value || value.length > 2048) return '';
+  try {
+    const parsed = JSON.parse(value);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '';
+    return JSON.stringify(parsed);
+  } catch {
+    return '';
+  }
+}
+
+function decodeGatewaySecret(value) {
+  if (typeof value !== 'string' || !value || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(value)) return null;
+  try {
+    const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+    const bytes = Buffer.from(normalized, 'base64');
+    return bytes.length ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+function runtimeRequestReady() {
+  return Boolean(decodeGatewaySecret(u().gatewaySecretB64) && validClientInformation(u().clientInformationJson));
+}
+
 function pathFrom(template, vars) {
   if (!template) return null;
   return template.replace(/\{(\w+)\}/g, (_, k) => encodeURIComponent(String(vars[k] ?? '')));
 }
 
 function buildHeaders(method, path, c) {
+  if (c.dynamic) {
+    const timestamp = String(Date.now());
+    const headers = {
+      'user-agent': 'okhttp/4.12.0',
+      'x-play-mode': '2',
+      'x-family-mode': '0',
+      'x-idle-data': '1',
+      'x-client-info': c.clientInformation,
+      'x-client-status': '0',
+    };
+    const secret = decodeGatewaySecret(c.gatewaySecretB64);
+    if (!secret) throw providerNotConfigured('OnStream signing', 'The server-side signing material is unavailable');
+    const signedPath = path.startsWith('/') ? path : `/${path}`;
+    const digest = crypto.createHmac('md5', secret)
+      .update(`${method.toUpperCase()}\n${signedPath}`)
+      .digest('hex');
+    headers['x-tr-signature'] = `${timestamp}|2|${digest}`;
+
+    if (c.authorizationToken) {
+      headers.authorization = `Bearer ${c.authorizationToken}`;
+    } else {
+      const tokenDigest = crypto.createHash('md5')
+        .update([...timestamp].reverse().join(''))
+        .digest('hex');
+      headers['x-client-token'] = `${timestamp},${tokenDigest}`;
+    }
+    return headers;
+  }
+
   const headers = { 'user-agent': c.userAgent };
   if (c.hostValue && c.hostParam === 'header') headers['x-host'] = c.hostValue;
   if (c.bearerToken) headers.authorization = `Bearer ${c.bearerToken}`;
   if (c.apiKeyHeader && c.apiKeyValue) headers[c.apiKeyHeader] = c.apiKeyValue;
-  if (c.runtime?.clientInformation) headers['x-client-info'] = c.runtime.clientInformation;
   if (c.signingAlgorithm !== 'none' && c.signingSecret) {
     const ts = String(Date.now());
     const alg = c.signingAlgorithm.toLowerCase() === 'hmac-md5' ? 'md5' : 'sha256';
@@ -117,7 +171,11 @@ async function activeUpstream() {
   if (manualReady()) return { ...c, dynamic: false };
   const runtime = await loadRuntimeConfig();
   if (!runtime) {
-    throw providerNotConfigured('Aoneroom runtime configuration', 'GET /v2/client-config is currently unavailable');
+    throw providerNotConfigured('OnStream runtime configuration', 'GET /v2/client-config did not return the observed routing-document schema');
+  }
+  const clientInformation = validClientInformation(c.clientInformationJson);
+  if (!decodeGatewaySecret(c.gatewaySecretB64) || !clientInformation) {
+    throw providerNotConfigured('OnStream BFF requests', 'Server-side signing material and valid client-info JSON are required');
   }
   return {
     ...c,
@@ -125,15 +183,13 @@ async function activeUpstream() {
     baseUrls: [runtime.baseUrl],
     hostParam: 'host',
     hostValue: 'moviebox.ph',
-    bearerToken: runtime.authorizationToken,
+    bearerToken: '',
     apiKeyHeader: '',
     apiKeyValue: '',
-    userAgent: runtime.userAgent || 'MoviesPro/1.0',
-    signingAlgorithm: runtime.gatewaySecret ? 'hmac-md5' : 'none',
-    signingSecret: runtime.gatewaySecret,
-    signingHeader: 'x-tr-signature',
-    signingFormat: 'ts|2|hmac',
-    runtime,
+    userAgent: 'okhttp/4.12.0',
+    gatewaySecretB64: c.gatewaySecretB64,
+    clientInformation,
+    authorizationToken: c.authorizationToken,
     dynamic: true,
   };
 }
@@ -142,7 +198,7 @@ async function call(template, vars = {}, method = 'GET', body = undefined, opera
   const c = await activeUpstream();
   const dynamic = c.dynamic;
   if (dynamic && !DYNAMIC_METHODS[operation]) {
-    throw providerNotConfigured(operation || 'Aoneroom operation', 'This operation is not enabled in runtime-config mode because its request contract is incomplete');
+    throw providerNotConfigured(operation || 'OnStream operation', 'This operation is not enabled in runtime-config mode because its request contract is incomplete');
   }
   const effectiveMethod = dynamic ? DYNAMIC_METHODS[operation] : method;
   const effectiveTemplate = dynamic
@@ -158,9 +214,7 @@ async function call(template, vars = {}, method = 'GET', body = undefined, opera
     for (const [key, value] of mapped.query) qs.set(key, value);
     bodyObj = mapped.body;
   } else {
-    if (c.hostValue) {
-      if (c.hostParam && c.hostParam !== 'header') qs.set(c.hostParam, c.hostValue);
-    }
+    if (c.hostValue && c.hostParam !== 'header') qs.set(c.hostParam, c.hostValue);
     for (const [k, v] of Object.entries(vars)) {
       if (v == null || v === '' || path.includes(`{${k}}`)) continue;
       if (effectiveMethod === 'POST' && QUERY_VARS.has(k) && k !== 'id') bodyObj[k] = v;
@@ -173,6 +227,8 @@ async function call(template, vars = {}, method = 'GET', body = undefined, opera
     method: effectiveMethod,
     headers: buildHeaders(effectiveMethod, path, c),
     label: c.displayName,
+    retries: dynamic ? 0 : config.maxRetries,
+    retry429Once: dynamic,
   };
   if (effectiveMethod !== 'GET' && effectiveMethod !== 'HEAD') {
     opts.headers['content-type'] = 'application/json';
@@ -195,23 +251,25 @@ function normalizeDynamicDetail(data, providerId) {
 
 export const upstreamProvider = {
   get id() { return u().id; },
-  get displayName() { return manualReady() ? u().displayName : 'Aoneroom (runtime config)'; },
+  get displayName() { return manualReady() ? u().displayName : 'OnStream runtime'; },
   get role() { return 'metadata+playback'; },
   get capabilities() { return manualReady() ? ['discover', 'trending', 'search', 'detail', 'recommendations', 'suggest', 'seasonInfo', 'playInfo', 'resource', 'captions'] : [...DYNAMIC_CAPABILITIES]; },
 
   ready() {
-    return manualReady() || runtimeConfigStatus().available;
+    if (manualReady()) return true;
+    return config.upstream.runtimeConfigEnabled && runtimeConfigStatus().available && runtimeRequestReady();
   },
   async ensureReady() {
     if (manualReady()) return true;
-    return Boolean(await loadRuntimeConfig());
+    const runtime = await loadRuntimeConfig();
+    return Boolean(runtime && runtimeRequestReady());
   },
   configuredPaths() {
     if (manualReady()) return Object.fromEntries(Object.entries(u().catalogPaths).map(([key, value]) => [key, Boolean(value)]));
     return Object.fromEntries(DYNAMIC_CAPABILITIES.map((key) => [key, Boolean(u().catalogPaths[key] || DYNAMIC_PATHS[key])]));
   },
 
-  /** Fetches only the documented unsigned client-config endpoint; credentials stay server-side. */
+  /** Fetch and cache the selected-base routing document; its body stays server-side. */
   async runtimeConfig({ force = false } = {}) {
     return loadRuntimeConfig({ force });
   },
@@ -223,15 +281,17 @@ export const upstreamProvider = {
     }
   },
   async bootstrap({ force = false } = {}) {
-    if (force) await loadRuntimeConfig({ force: true });
-    else await loadRuntimeConfig();
+    if (!manualReady()) {
+      if (force) await loadRuntimeConfig({ force: true });
+      else await loadRuntimeConfig();
+    }
     const c = u();
     const runtimeStatus = runtimeConfigStatus();
     const out = {
       provider: c.id,
       displayName: this.displayName,
       ready: this.ready(),
-      source: manualReady() ? 'operator-config' : 'runtime-config',
+      source: manualReady() ? 'operator-config' : 'runtime-routing-document',
       capabilities: this.capabilities,
       tabs: this.tabs(),
       configuredPaths: this.configuredPaths(),
@@ -240,8 +300,6 @@ export const upstreamProvider = {
       tabOperating: null,
       manifest: null,
     };
-    // Preserve the operator-configured bootstrap contract. Dynamic mode fetches only
-    // /v2/client-config until a user invokes an independently supported API action.
     if (manualReady()) {
       for (const [key, template] of [['bottomTab', c.catalogPaths.bottomTab], ['tabOperating', c.catalogPaths.tabOperating], ['manifest', c.catalogPaths.manifest]]) {
         if (!template) continue;
@@ -279,7 +337,7 @@ export const upstreamProvider = {
     return data?.data || data;
   },
   async recommendations({ id, page = 1 }) {
-    if (!manualReady()) throw providerNotConfigured('recommendations', 'The Aoneroom recommendation body is documented, but runtime-config integration is not enabled for this operation yet');
+    if (!manualReady()) throw providerNotConfigured('recommendations', 'The Aoneroom recommendation body is documented, but runtime-config integration is not enabled for this operation');
     const data = await call(u().catalogPaths.recommendations, { id, page }, u().methods.recommendations, undefined, 'recommendations');
     return normalizePage(unwrap(data), this.id, page);
   },

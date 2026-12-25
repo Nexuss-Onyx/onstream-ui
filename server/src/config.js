@@ -18,6 +18,26 @@ const list = (v) =>
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean);
 
+function validBase64Secret(value) {
+  if (typeof value !== 'string' || !value || !/^[A-Za-z0-9+/_-]+={0,2}$/.test(value)) return false;
+  try {
+    const normalized = value.replace(/-/g, '+').replace(/_/g, '/');
+    return Buffer.from(normalized, 'base64').length > 0;
+  } catch {
+    return false;
+  }
+}
+
+function validClientInfoJson(value) {
+  if (typeof value !== 'string' || !value || value.length > 2048) return false;
+  try {
+    const parsed = JSON.parse(value);
+    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed));
+  } catch {
+    return false;
+  }
+}
+
 export const config = {
   port: int(process.env.PORT, 8787),
   host: process.env.HOST || '0.0.0.0',
@@ -25,8 +45,8 @@ export const config = {
   authSecret: process.env.AUTH_SECRET || '',
   cacheTtlSeconds: int(process.env.CACHE_TTL_SECONDS, 300),
   cacheMaxEntries: int(process.env.CACHE_MAX_ENTRIES, 2000),
-  requestTimeoutMs: int(process.env.REQUEST_TIMEOUT_MS, 20000),
-  maxRetries: int(process.env.MAX_RETRIES, 2),
+  requestTimeoutMs: Math.min(60000, Math.max(1000, int(process.env.REQUEST_TIMEOUT_MS, 20000))),
+  maxRetries: Math.min(5, Math.max(0, int(process.env.MAX_RETRIES, 2))),
   proxyEnabled: bool(process.env.PROXY_ENABLED, true),
   proxyAllowedHosts: list(process.env.PROXY_ALLOWED_HOSTS),
   downloadAllowedHosts: list(process.env.DOWNLOAD_ALLOWED_HOSTS),
@@ -39,8 +59,7 @@ export const config = {
     language: process.env.TMDB_LANGUAGE || 'en-US',
   },
 
-  // Generic adapter for ANY upstream API the operator is authorized to use.
-  // No third-party client secrets are bundled or defaulted.
+  // Generic operator-configured upstream remains separate from OnStream runtime mode.
   upstream: {
     enabled: bool(process.env.UPSTREAM_ENABLED, false),
     id: process.env.UPSTREAM_ID || 'authorized-upstream',
@@ -59,6 +78,9 @@ export const config = {
     authModule: process.env.UPSTREAM_AUTH_MODULE || '',
     runtimeConfigEnabled: bool(process.env.UPSTREAM_RUNTIME_CONFIG_ENABLED, true),
     runtimeConfigUrl: process.env.UPSTREAM_RUNTIME_CONFIG_URL || '',
+    gatewaySecretB64: process.env.ONSTREAM_GATEWAY_SECRET || '',
+    clientInformationJson: process.env.ONSTREAM_CLIENT_INFORMATION_JSON || '',
+    authorizationToken: process.env.ONSTREAM_AUTHORIZATION_TOKEN || '',
     tabsFile: process.env.UPSTREAM_TABS_FILE || path.resolve(__dirname, '../assets/appTab.json'),
     methods: {
       discover: (process.env.UPSTREAM_METHOD_DISCOVER || 'GET').toUpperCase(),
@@ -92,6 +114,8 @@ export const config = {
 export function publicConfig() {
   const runtimeBootstrapEnabled = config.upstream.runtimeConfigEnabled;
   const operatorUpstreamReady = config.upstream.enabled && config.upstream.baseUrls.length > 0;
+  const runtimeRequestConfigured = validBase64Secret(config.upstream.gatewaySecretB64)
+    && validClientInfoJson(config.upstream.clientInformationJson);
   return {
     name: 'MoviesPro',
     version: '1.0.0',
@@ -103,7 +127,7 @@ export function publicConfig() {
     downloadAllowedHosts: config.downloadAllowedHosts,
     providers: [
       { id: 'tmdb', enabled: config.tmdb.enabled && Boolean(config.tmdb.apiKey), role: 'metadata' },
-      { id: config.upstream.id, enabled: runtimeBootstrapEnabled || operatorUpstreamReady, role: 'metadata+playback' },
+      { id: config.upstream.id, enabled: runtimeBootstrapEnabled && runtimeRequestConfigured || operatorUpstreamReady, role: 'metadata+playback' },
     ],
     bootstrapAvailable: Boolean(runtimeBootstrapEnabled || operatorUpstreamReady),
   };

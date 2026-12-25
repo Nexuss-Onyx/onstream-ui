@@ -1,7 +1,7 @@
 import express from 'express';
 import { config, publicConfig } from '../config.js';
 import { createCache } from '../utils/cache.js';
-import { badRequest } from '../errors.js';
+import { badRequest, providerNotConfigured } from '../errors.js';
 import { authMiddleware, issueToken, verifyToken } from '../auth/jwt.js';
 import { catalogProviders, getProvider, providerInventory, upstreamProvider } from '../providers/index.js';
 import { resolveStreams, resolveSubtitles, healthSnapshot } from '../engine/streams.js';

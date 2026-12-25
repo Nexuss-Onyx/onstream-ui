@@ -7,6 +7,7 @@ process.env.AUTH_SECRET = '';
 process.env.TMDB_ENABLED = 'false';
 process.env.TMDB_API_KEY = '';
 process.env.UPSTREAM_ENABLED = 'true';
+process.env.UPSTREAM_RUNTIME_CONFIG_ENABLED = 'false';
 process.env.UPSTREAM_ID = 'aoneroom-compatible';
 process.env.UPSTREAM_HOST_PARAM = 'host';
 process.env.UPSTREAM_HOST_VALUE = 'moviebox.ph';
@@ -35,9 +36,6 @@ test('local mock verifies no-TMDB bootstrap and signed POST catalog mapping', as
       const url = new URL(req.url, 'http://127.0.0.1');
       seen.push({ method: req.method, path: url.pathname, query: url.searchParams.get('host'), sig: req.headers['x-tr-signature'], body: raw ? JSON.parse(raw) : null });
       res.setHeader('content-type', 'application/json');
-      if (url.pathname === '/v2/client-config') {
-        return res.end(JSON.stringify({ baseUrl: 'https://api6.aoneroom.com', gatewaySecret: 'SHOULD-NOT-LEAK', clientInformation: 'x', userAgent: 'okhttp/4.12.0', authorizationToken: 'SECRET' }));
-      }
       if (url.pathname === '/wefeed-mobile-bff/subject-api/bottom-tab') {
         return res.end(JSON.stringify({ data: { bottomTabs: [{ name: 'Home', btTabCode: 'HOME' }] } }));
       }
@@ -82,9 +80,8 @@ test('local mock verifies no-TMDB bootstrap and signed POST catalog mapping', as
   assert.equal(boot.status, 200);
   assert.equal(boot.json.tabs.bottomTabs[0].btTabCode, 'HOME');
   assert.equal(boot.json.bottomTab.data.bottomTabs[0].name, 'Home');
-  assert.equal(boot.json.runtimeConfig.hasGatewaySecret, true);
-  assert.equal(JSON.stringify(boot.json).includes('SHOULD-NOT-LEAK'), false);
-  assert.equal(JSON.stringify(boot.json).includes('SECRET'), false);
+  assert.equal(boot.json.runtimeConfig.available, false);
+  assert.equal(boot.json.ready, true);
 
   const search = await get('/api/catalog/search?query=test');
   assert.equal(search.status, 200);

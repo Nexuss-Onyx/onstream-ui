@@ -10,19 +10,36 @@ process.env.TMDB_API_KEY = '';
 process.env.UPSTREAM_ENABLED = 'false';
 process.env.UPSTREAM_BASE_URLS = '';
 process.env.UPSTREAM_RUNTIME_CONFIG_ENABLED = 'true';
+process.env.UPSTREAM_RUNTIME_CONFIG_URL = '';
+process.env.ONSTREAM_GATEWAY_SECRET = Buffer.from('runtime-test-gateway-secret').toString('base64');
+process.env.ONSTREAM_CLIENT_INFORMATION_JSON = JSON.stringify({ client: 'runtime-test' });
+process.env.ONSTREAM_AUTHORIZATION_TOKEN = '';
 
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
+const close = async (server) => {
+  server.closeAllConnections?.();
+  await new Promise((resolve) => server.close(resolve));
+};
 
-test('runtime client-config stays server-side and enables only documented operations', async (t) => {
+const routingDocument = () => ({
+  configVersion: 1,
+  fallbackApi: 'test-route-value',
+  media_resolution: {},
+  update_config_source: {},
+  update_config_v2: {},
+});
+
+test('runtime routing document stays redacted and source-shaped BFF requests are bounded', async (t) => {
   const gatewaySecret = 'runtime-test-gateway-secret';
-  const authorizationToken = 'runtime-test-bearer-token';
-  const clientInformation = 'runtime-test-client-information';
+  const clientInformation = JSON.stringify({ client: 'runtime-test' });
   const seen = [];
+  let configRequestCount = 0;
+  let responseMode = 'routing-document';
   let mockPort;
   const mock = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (chunk) => { raw += chunk; });
-    req.on('end', () => {
+    req.on('end', async () => {
       const url = new URL(req.url, `http://127.0.0.1:${mockPort}`);
       seen.push({
         method: req.method,
@@ -31,37 +48,55 @@ test('runtime client-config stays server-side and enables only documented operat
         headers: req.headers,
         body: raw ? JSON.parse(raw) : null,
       });
-      res.setHeader('content-type', 'application/json');
       if (url.pathname === '/v2/client-config') {
-        return res.end(JSON.stringify({ data: {
-          base_url: `http://127.0.0.1:${mockPort}`,
-          gateway_secret: gatewaySecret,
-          client_information: clientInformation,
-          user_agent: 'OnStream-Test/1.0',
-          authorization_token: authorizationToken,
-        } }));
+        configRequestCount++;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        if (responseMode === 'oversize') {
+          res.writeHead(200, { 'content-type': 'application/json', 'content-length': '65537' });
+          return res.end(' ');
+        }
+        if (responseMode === 'redirect') {
+          res.writeHead(302, { location: `http://127.0.0.1:${mockPort}/redirect-target` });
+          return res.end();
+        }
+        res.setHeader('content-type', 'application/json');
+        if (responseMode === 'wrong-schema') return res.end(JSON.stringify({ base_url: 'https://wrong.example', gateway_secret: 'must-not-be-used' }));
+        return res.end(JSON.stringify(routingDocument()));
+      }
+      if (url.pathname === '/redirect-target') {
+        res.setHeader('content-type', 'application/json');
+        return res.end(JSON.stringify(routingDocument()));
       }
       if (url.pathname === '/wefeed-mobile-bff/subject-api/search/v2') {
+        res.setHeader('content-type', 'application/json');
         return res.end(JSON.stringify({ data: { items: [{ subjectId: '7123456789', name: 'Dynamic Title', posterImageUrl: 'https://pbcdn.aoneroom.com/poster.jpg' }] } }));
       }
       if (url.pathname === '/wefeed-mobile-bff/subject-api/get') {
-        return res.end(JSON.stringify({ data: { subjectId: '7123456789', name: 'Dynamic Title', synopsis: 'Detail from mock runtime upstream' } }));
+        res.setHeader('content-type', 'application/json');
+        return res.end(JSON.stringify({ data: { subjectId: '7123456789', name: 'Dynamic Title', synopsis: 'Detail from local mock' } }));
       }
       if (url.pathname === '/wefeed-mobile-bff/subject-api/play-info') {
+        res.setHeader('content-type', 'application/json');
         return res.end(JSON.stringify({ data: { streams: [] } }));
       }
       if (url.pathname === '/wefeed-mobile-bff/subject-api/resource') {
+        res.setHeader('content-type', 'application/json');
         return res.end(JSON.stringify({ data: { streams: [{ url: 'https://cdn.example/movie.mp4', quality: '720p' }] } }));
       }
       if (url.pathname === '/wefeed-mobile-bff/subject-api/get-stream-captions') {
+        res.setHeader('content-type', 'application/json');
         return res.end(JSON.stringify({ data: { captions: [{ url: 'https://cdn.example/captions.vtt', language: 'en' }] } }));
       }
       res.statusCode = 404;
-      return res.end(JSON.stringify({ error: gatewaySecret, token: authorizationToken }));
+      res.setHeader('content-type', 'application/json');
+      return res.end(JSON.stringify({ error: gatewaySecret }));
     });
   });
   mockPort = await listen(mock);
   process.env.UPSTREAM_RUNTIME_CONFIG_URL = `http://127.0.0.1:${mockPort}/v2/client-config`;
+
+  const { config } = await import('../src/config.js');
+  const { clearRuntimeConfigCache } = await import('../src/providers/runtime-config.js');
   const { createApp } = await import('../src/index.js');
   const server = http.createServer(createApp());
   const port = await listen(server);
@@ -70,22 +105,27 @@ test('runtime client-config stays server-side and enables only documented operat
     const response = await fetch(`${base}${path}`);
     return { status: response.status, headers: response.headers, body: await response.json() };
   };
-  t.after(async () => {
-    for (const item of [server, mock]) {
-      item.closeAllConnections?.();
-      await new Promise((resolve) => item.close(resolve));
-    }
-  });
+  t.after(async () => { await close(server); await close(mock); });
 
-  const bootstrap = await get('/api/bootstrap');
-  assert.equal(bootstrap.status, 200);
-  assert.equal(bootstrap.headers.get('cache-control'), 'no-store');
-  assert.equal(bootstrap.body.runtimeConfig.available, true);
-  assert.equal(bootstrap.body.runtimeConfig.hasGatewaySecret, true);
-  assert.equal(bootstrap.body.runtimeConfig.hasAuthorizationToken, true);
-  assert.equal(JSON.stringify(bootstrap.body).includes(gatewaySecret), false);
-  assert.equal(JSON.stringify(bootstrap.body).includes(authorizationToken), false);
-  assert.equal(seen.filter((item) => item.path === '/v2/client-config').length, 1);
+  const [bootstrapA, bootstrapB] = await Promise.all([
+    get('/api/bootstrap?refresh=1'),
+    get('/api/bootstrap?refresh=1'),
+  ]);
+  for (const bootstrap of [bootstrapA, bootstrapB]) {
+    assert.equal(bootstrap.status, 200);
+    assert.equal(bootstrap.headers.get('cache-control'), 'no-store');
+    assert.equal(bootstrap.body.runtimeConfig.available, true);
+    assert.equal(bootstrap.body.runtimeConfig.state, 'routing-document-loaded');
+    assert.equal(bootstrap.body.runtimeConfig.selectedBaseHost, '127.0.0.1');
+    assert.deepEqual(bootstrap.body.runtimeConfig.documentKeys, [
+      'configVersion', 'fallbackApi', 'media_resolution', 'update_config_source', 'update_config_v2',
+    ]);
+    assert.equal(bootstrap.body.ready, true);
+    assert.equal(JSON.stringify(bootstrap.body).includes(gatewaySecret), false);
+    assert.equal(JSON.stringify(bootstrap.body).includes(clientInformation), false);
+    assert.equal(JSON.stringify(bootstrap.body).includes('must-not-be-used'), false);
+  }
+  assert.equal(configRequestCount, 1, 'concurrent bootstrap requests share one config fetch');
 
   const providers = await get('/api/providers');
   const runtimeProvider = providers.body.providers.find((item) => item.id === 'authorized-upstream');
@@ -103,20 +143,27 @@ test('runtime client-config stays server-side and enables only documented operat
   assert.equal(searchCall.method, 'POST');
   assert.equal(searchCall.query.host, 'moviebox.ph');
   assert.deepEqual(searchCall.body, { keyword: 'Dynamic Title', page: 1, perPage: 10 });
-  assert.equal(searchCall.headers.authorization, `Bearer ${authorizationToken}`);
   assert.equal(searchCall.headers['x-client-info'], clientInformation);
-  assert.equal(searchCall.headers['user-agent'], 'OnStream-Test/1.0');
-  const [, version, signature] = searchCall.headers['x-tr-signature'].split('|');
+  assert.equal(searchCall.headers['user-agent'], 'okhttp/4.12.0');
+  assert.equal(searchCall.headers['x-play-mode'], '2');
+  assert.equal(searchCall.headers['x-family-mode'], '0');
+  assert.equal(searchCall.headers['x-idle-data'], '1');
+  assert.equal(searchCall.headers['x-client-status'], '0');
+  const [timestamp, version, signature] = searchCall.headers['x-tr-signature'].split('|');
   const expectedSignature = crypto.createHmac('md5', gatewaySecret)
     .update('POST\n/wefeed-mobile-bff/subject-api/search/v2')
     .digest('hex');
+  assert.match(timestamp, /^\d+$/);
   assert.equal(version, '2');
   assert.equal(signature, expectedSignature);
+  const [tokenTimestamp, tokenDigest] = searchCall.headers['x-client-token'].split(',');
+  assert.equal(tokenTimestamp, timestamp);
+  assert.equal(tokenDigest, crypto.createHash('md5').update([...timestamp].reverse().join('')).digest('hex'));
 
   const detail = await get('/api/catalog/detail/7123456789?provider=authorized-upstream&mediaType=movie');
   assert.equal(detail.status, 200);
   assert.equal(detail.body.id, '7123456789');
-  assert.equal(detail.body.overview, 'Detail from mock runtime upstream');
+  assert.equal(detail.body.overview, 'Detail from local mock');
   const detailCall = seen.find((item) => item.path.endsWith('/subject-api/get'));
   assert.deepEqual(detailCall.query, { host: 'moviebox.ph', subjectId: '7123456789', se: '0' });
 
@@ -137,6 +184,15 @@ test('runtime client-config stays server-side and enables only documented operat
   const captionsCall = seen.find((item) => item.path.endsWith('/subject-api/get-stream-captions'));
   assert.deepEqual(captionsCall.query, { host: 'moviebox.ph', subjectId: '7123456789', streamId: 'stream-1' });
 
+  const requestCountBeforeMissingInfo = seen.filter((item) => item.path.includes('/wefeed-mobile-bff/')).length;
+  config.upstream.clientInformationJson = '';
+  const missingInfo = await get('/api/catalog/search?provider=authorized-upstream&query=client-info-required');
+  assert.equal(missingInfo.status, 503);
+  assert.match(missingInfo.body.error.message, /not configured/);
+  assert.equal(seen.filter((item) => item.path.includes('/wefeed-mobile-bff/')).length, requestCountBeforeMissingInfo);
+  assert.equal(JSON.stringify(missingInfo.body).includes(gatewaySecret), false);
+  config.upstream.clientInformationJson = clientInformation;
+
   const unsupportedRoutes = [
     ['/api/catalog/discover?provider=authorized-upstream', '/subject-api/list'],
     ['/api/catalog/trending?provider=authorized-upstream', '/trending/v2'],
@@ -146,7 +202,26 @@ test('runtime client-config stays server-side and enables only documented operat
     const response = await get(route);
     assert.equal(response.status, 503);
     assert.equal(JSON.stringify(response.body).includes(gatewaySecret), false);
-    assert.equal(JSON.stringify(response.body).includes(authorizationToken), false);
     assert.equal(seen.some((item) => item.path.endsWith(unsupportedPath)), false);
+  }
+
+  for (const mode of ['wrong-schema', 'oversize', 'redirect']) {
+    clearRuntimeConfigCache();
+    responseMode = mode;
+    const response = await get('/api/bootstrap?refresh=1');
+    assert.equal(response.status, 200);
+    assert.equal(response.body.runtimeConfig.available, false);
+    assert.equal(response.body.ready, false);
+    assert.equal(JSON.stringify(response.body).includes(gatewaySecret), false);
+  }
+  assert.equal(seen.some((item) => item.path === '/redirect-target'), false, 'client-config redirects are not followed');
+
+  clearRuntimeConfigCache();
+  responseMode = 'routing-document';
+  config.upstream.runtimeConfigEnabled = false;
+  for (const path of ['/api/catalog/suggest?keyword=test', '/api/catalog/season-info/7123456789']) {
+    const response = await get(path);
+    assert.equal(response.status, 503);
+    assert.equal(response.body.error.code, 'PROVIDER_NOT_CONFIGURED');
   }
 });

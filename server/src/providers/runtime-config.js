@@ -1,17 +1,26 @@
 import { config } from '../config.js';
 
-const AONEROOM_CONFIG_BASE = 'https://api6.aoneroom.com';
-const ALLOWED_AONEROOM_HOSTS = new Set([
+const DEFAULT_CONFIG_BASE = 'https://api.filmdoos.com';
+const CONFIG_PATH = '/v2/client-config';
+const ALLOWED_CONFIG_HOSTS = new Set([
+  'api.filmdoos.com',
+  'api.mbx1232026.com',
   'api6.aoneroom.com',
   'api4sg.aoneroom.com',
   'api5.aoneroom.com',
   'api4.aoneroom.com',
   'api3.aoneroom.com',
 ]);
-const MAX_CONFIG_BYTES = 64 * 1024;
+const ROUTING_DOCUMENT_KEYS = [
+  'configVersion',
+  'fallbackApi',
+  'media_resolution',
+  'update_config_source',
+  'update_config_v2',
+];
+const MAX_CONFIG_BYTES = 65_536;
 const SUCCESS_TTL_MS = 5 * 60 * 1000;
 const FAILURE_TTL_MS = 30 * 1000;
-const CONFIG_PATH = '/v2/client-config';
 
 let cached = null;
 let inFlight = null;
@@ -27,28 +36,24 @@ function isTestLoopback(url) {
 function validateConfigUrl(value) {
   let url;
   try { url = new URL(value); } catch { return null; }
-  const allowedHost = ALLOWED_AONEROOM_HOSTS.has(url.hostname.toLowerCase());
+  const host = url.hostname.toLowerCase();
   if (url.username || url.password || url.search || url.hash) return null;
-  if (!isTestLoopback(url) && (url.protocol !== 'https:' || !allowedHost)) return null;
+  if (!isTestLoopback(url) && (url.protocol !== 'https:' || !ALLOWED_CONFIG_HOSTS.has(host))) return null;
   if (url.pathname !== CONFIG_PATH) return null;
   return url;
 }
 
-function baseFromRuntimeValue(value, sourceUrl) {
-  if (value == null || value === '') return sourceUrl.origin;
-  let url;
-  try { url = new URL(String(value)); } catch { return null; }
-  if (url.username || url.password || url.search || url.hash) return null;
-  if (isTestLoopback(url)) return url.origin;
-  if (url.protocol !== 'https:' || !ALLOWED_AONEROOM_HOSTS.has(url.hostname.toLowerCase())) return null;
-  if (url.pathname !== '/' && url.pathname !== '') return null;
-  return url.origin;
+function selectedConfigUrl() {
+  const configured = config.upstream.runtimeConfigUrl;
+  if (configured) return validateConfigUrl(configured);
+  return validateConfigUrl(new URL(CONFIG_PATH, DEFAULT_CONFIG_BASE).href);
 }
 
 async function readBoundedJson(response) {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > MAX_CONFIG_BYTES) throw new Error('config-too-large');
-  if (!response.body) return {};
+  if (!response.body) throw new Error('config-body-empty');
+
   const reader = response.body.getReader();
   const chunks = [];
   let size = 0;
@@ -62,6 +67,7 @@ async function readBoundedJson(response) {
     }
     chunks.push(value);
   }
+
   const bytes = new Uint8Array(size);
   let offset = 0;
   for (const chunk of chunks) {
@@ -71,59 +77,36 @@ async function readBoundedJson(response) {
   return JSON.parse(new TextDecoder().decode(bytes));
 }
 
-function stringValue(value, maxLength = 4096) {
-  if (typeof value !== 'string') return '';
-  const text = value.trim();
-  return text.length <= maxLength ? text : '';
-}
-
-function normalizePayload(payload, sourceUrl) {
-  const root = payload && typeof payload === 'object' ? payload : {};
-  const data = root.data && typeof root.data === 'object' ? root.data : root;
-  const baseValue = data.baseUrl ?? data.base_url;
-  const baseUrl = baseFromRuntimeValue(baseValue, sourceUrl);
-  const gatewaySecret = stringValue(data.gatewaySecret ?? data.gateway_secret);
-  const authorizationToken = stringValue(data.authorizationToken ?? data.authorization_token);
-  const clientInformationRaw = data.clientInformation ?? data.client_information;
-  const clientInformation = typeof clientInformationRaw === 'string'
-    ? stringValue(clientInformationRaw, 2048)
-    : clientInformationRaw && typeof clientInformationRaw === 'object'
-      ? JSON.stringify(clientInformationRaw).slice(0, 2048)
-      : '';
-  const userAgent = stringValue(data.userAgent ?? data.user_agent, 512);
-  if (!baseUrl || (!gatewaySecret && !authorizationToken)) return null;
-  return { baseUrl, gatewaySecret, authorizationToken, clientInformation, userAgent };
-}
-
-function candidateUrls() {
-  const upstream = config.upstream;
-  if (upstream.runtimeConfigUrl) {
-    const exact = validateConfigUrl(upstream.runtimeConfigUrl);
-    return exact ? [exact] : [];
+function normalizeRoutingDocument(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
+  const candidates = [payload, payload.data];
+  for (const doc of candidates) {
+    if (!doc || typeof doc !== 'object' || Array.isArray(doc)) continue;
+    if (!ROUTING_DOCUMENT_KEYS.every((key) => Object.hasOwn(doc, key))) continue;
+    return structuredClone(doc);
   }
-  const bases = upstream.enabled && upstream.baseUrls.length
-    ? upstream.baseUrls
-    : [AONEROOM_CONFIG_BASE];
-  const path = upstream.catalogPaths.clientConfig || CONFIG_PATH;
-  return bases.map((base) => {
-    try {
-      const url = new URL(path.startsWith('/') ? path : `/${path}`, `${base.replace(/\/$/, '')}/`);
-      return validateConfigUrl(url.href);
-    } catch { return null; }
-  }).filter(Boolean);
+  return null;
 }
 
-async function requestConfig(url) {
+async function requestRoutingDocument(url) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), Math.min(config.requestTimeoutMs, 10000));
+  const timeoutMs = Math.min(config.requestTimeoutMs, 10_000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(url.href, {
       method: 'GET',
-      headers: { accept: 'application/json', 'user-agent': 'MoviesPro/1.0' },
+      headers: { accept: 'application/json' },
       redirect: 'manual',
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error(`config-http-${response.status}`);
+    if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(`config-redirect-${response.status}`);
+    }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error(`config-http-${response.status}`);
+    }
     return await readBoundedJson(response);
   } finally {
     clearTimeout(timer);
@@ -140,38 +123,35 @@ export async function loadRuntimeConfig({ force = false } = {}) {
   if (inFlight) return inFlight;
 
   inFlight = (async () => {
-    const urls = candidateUrls();
-    if (!urls.length) {
+    const url = selectedConfigUrl();
+    if (!url) {
       lastStatus = { available: false, state: 'invalid-config-url', fetchedAt: new Date().toISOString() };
       nextAttemptAt = Date.now() + FAILURE_TTL_MS;
       return null;
     }
-    for (const url of urls) {
-      try {
-        const payload = await requestConfig(url);
-        const value = normalizePayload(payload, url);
-        if (!value) throw new Error('config-fields-missing');
-        const fetchedAt = new Date().toISOString();
-        cached = { value, expiresAt: Date.now() + SUCCESS_TTL_MS };
-        nextAttemptAt = 0;
-        lastStatus = {
-          available: true,
-          state: 'ready',
-          fetchedAt,
-          baseHost: new URL(value.baseUrl).hostname,
-          hasGatewaySecret: Boolean(value.gatewaySecret),
-          hasAuthorizationToken: Boolean(value.authorizationToken),
-          hasClientInformation: Boolean(value.clientInformation),
-        };
-        return value;
-      } catch {
-        // Do not retain or emit upstream bodies, request URLs, or credential material.
-      }
+
+    try {
+      const payload = await requestRoutingDocument(url);
+      const document = normalizeRoutingDocument(payload);
+      if (!document) throw new Error('routing-document-schema-mismatch');
+      const fetchedAt = new Date().toISOString();
+      const value = { baseUrl: url.origin, document };
+      cached = { value, expiresAt: Date.now() + SUCCESS_TTL_MS };
+      nextAttemptAt = 0;
+      lastStatus = {
+        available: true,
+        state: 'routing-document-loaded',
+        fetchedAt,
+        selectedBaseHost: url.hostname,
+        documentKeys: ROUTING_DOCUMENT_KEYS,
+      };
+      return value;
+    } catch {
+      cached = null;
+      nextAttemptAt = Date.now() + FAILURE_TTL_MS;
+      lastStatus = { available: false, state: 'unavailable', fetchedAt: new Date().toISOString() };
+      return null;
     }
-    cached = null;
-    nextAttemptAt = Date.now() + FAILURE_TTL_MS;
-    lastStatus = { available: false, state: 'unavailable', fetchedAt: new Date().toISOString() };
-    return null;
   })().finally(() => { inFlight = null; });
 
   return inFlight;
