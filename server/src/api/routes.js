@@ -32,7 +32,6 @@ router.get('/config', (req, res) => res.json(publicConfig()));
 
 // --- Short-lived OnStream client tokens; upstream signing stays server-side ---
 router.post('/auth/token', tokenLimiter, (req, res) => {
-  if (!config.authSecret) throw badRequest('AUTH_SECRET is not configured; auth is disabled');
   const scopes = ['playback:resolve', 'playback:read', 'media:proxy'];
   if (!hosted) scopes.push('downloads:manage');
   res.json({

@@ -16,7 +16,6 @@ const hosted = Boolean(process.env.VERCEL) || config.env === 'production';
 function validateHostedConfig() {
   if (!hosted) return;
   const problems = [];
-  if (config.authSecret.length < 32) problems.push('AUTH_SECRET must be at least 32 characters');
   if (config.proxyEnabled) problems.push('PROXY_ENABLED must be false for the hosted deployment');
   if (problems.length) throw new Error(`Invalid OnStream hosted configuration: ${problems.join('; ')}`);
 }

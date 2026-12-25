@@ -1,12 +1,17 @@
 import crypto from 'node:crypto';
 import { config } from '../config.js';
-import { forbidden, unauthorized } from '../errors.js';
+import { authNotConfigured, forbidden, unauthorized } from '../errors.js';
 
 const b64url = (buf) => Buffer.from(buf).toString('base64url');
 const sign = (data, secret) => crypto.createHmac('sha256', secret).update(data).digest('base64url');
+const hosted = Boolean(process.env.VERCEL) || config.env === 'production';
+const hasUsableAuthSecret = () => Boolean(config.authSecret) && (!hosted || config.authSecret.length >= 32);
+const authSecretError = () => authNotConfigured(
+  config.authSecret ? 'AUTH_SECRET must be at least 32 characters in hosted environments' : 'AUTH_SECRET is not configured'
+);
 
 export function issueToken(payload, ttlSeconds = 900) {
-  if (!config.authSecret) throw unauthorized('AUTH_SECRET is not configured');
+  if (!hasUsableAuthSecret()) throw authSecretError();
   const header = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const now = Math.floor(Date.now() / 1000);
   const body = b64url(JSON.stringify({
@@ -21,7 +26,7 @@ export function issueToken(payload, ttlSeconds = 900) {
 }
 
 export function verifyToken(token) {
-  if (!config.authSecret) throw unauthorized('AUTH_SECRET is not configured');
+  if (!hasUsableAuthSecret()) throw authSecretError();
   const parts = String(token || '').replace(/^Bearer\s+/i, '').split('.');
   if (parts.length !== 3) throw unauthorized('Invalid token');
   const [header, body, signature] = parts;
@@ -49,9 +54,9 @@ export function verifyToken(token) {
 export function authMiddleware(requiredScopes = []) {
   const required = Array.isArray(requiredScopes) ? requiredScopes : [requiredScopes];
   return (req, res, next) => {
-    if (!config.authSecret) {
-      if (config.env !== 'production' && !process.env.VERCEL) return next();
-      return next(unauthorized('Hosted API authentication is not configured'));
+    if (!hasUsableAuthSecret()) {
+      if (!hosted) return next();
+      return next(authSecretError());
     }
     try {
       req.auth = verifyToken(req.headers.authorization);

@@ -12,6 +12,8 @@ export const badRequest = (message, details) => new AppError(400, 'BAD_REQUEST',
 export const unauthorized = (message = 'Authentication required') =>
   new AppError(401, 'UNAUTHORIZED', message);
 export const forbidden = (message = 'Forbidden') => new AppError(403, 'FORBIDDEN', message);
+export const authNotConfigured = (message = 'Authentication is not configured') =>
+  new AppError(503, 'AUTH_NOT_CONFIGURED', message);
 export const notFound = (message = 'Not found') => new AppError(404, 'NOT_FOUND', message);
 export const providerNotConfigured = (provider, how) =>
   new AppError(503, 'PROVIDER_NOT_CONFIGURED', `${provider} is not configured`, { how });
