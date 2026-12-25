@@ -1,20 +1,26 @@
 import { forbidden, badRequest } from '../errors.js';
 
 export function parseUrl(raw) {
+  let url;
   try {
-    return new URL(raw);
+    url = new URL(raw);
   } catch {
     throw badRequest('Invalid URL');
   }
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
+    throw badRequest('Only credential-free HTTP(S) URLs are accepted');
+  }
+  return url;
 }
 
 export function hostAllowed(raw, allowlist) {
-  if (Array.isArray(allowlist) && allowlist.length === 0) return true; // no restriction configured
-  const u = parseUrl(raw);
-  if (!['http:', 'https:'].includes(u.protocol)) return false;
-  const host = u.hostname.toLowerCase();
   if (!Array.isArray(allowlist) || allowlist.length === 0) return false;
-  return allowlist.some((entry) => host === entry || host.endsWith(`.${entry}`));
+  const url = parseUrl(raw);
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  return allowlist.some((entry) => {
+    const allowed = String(entry).toLowerCase().replace(/\.$/, '');
+    return host === allowed || host.endsWith(`.${allowed}`);
+  });
 }
 
 export function assertAllowed(raw, allowlist, what = 'URL') {

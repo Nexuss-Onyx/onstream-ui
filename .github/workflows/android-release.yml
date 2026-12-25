@@ -5,6 +5,11 @@ on:
     tags:
       - 'onstream-android-v*'
   workflow_dispatch:
+    inputs:
+      backend_origin:
+        description: HTTPS origin of the live OnStream Vercel deployment
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -13,6 +18,8 @@ jobs:
   build-android-apk:
     name: Build API 24 universal Android APK
     runs-on: ubuntu-24.04
+    env:
+      ONSTREAM_BACKEND_ORIGIN: ${{ github.event.inputs.backend_origin || vars.ONSTREAM_BACKEND_ORIGIN }}
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -22,6 +29,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+
+      - name: Require the deployed backend origin
+        run: |
+          test -n "$ONSTREAM_BACKEND_ORIGIN" || { echo "Set the workflow input backend_origin or repository variable ONSTREAM_BACKEND_ORIGIN after Vercel is live."; exit 1; }
+          node -e 'const u = new URL(process.env.ONSTREAM_BACKEND_ORIGIN); if (u.protocol !== "https:" || u.pathname !== "/" || u.search || u.hash || u.username || u.password) throw new Error("backend_origin must be an HTTPS origin only");'
 
       - name: Set up Java
         uses: actions/setup-java@v4

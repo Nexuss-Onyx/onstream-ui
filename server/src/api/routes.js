@@ -1,6 +1,8 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import { config, publicConfig } from '../config.js';
 import { createCache } from '../utils/cache.js';
+import { createRateLimiter } from '../utils/rate-limit.js';
 import { badRequest, providerNotConfigured } from '../errors.js';
 import { authMiddleware, issueToken, verifyToken } from '../auth/jwt.js';
 import { catalogProviders, getProvider, providerInventory, upstreamProvider } from '../providers/index.js';
@@ -10,6 +12,9 @@ import { createJob, getJob, listJobs, pipeMedia, setJobStatus, validateHttpMetho
 
 const cache = createCache({ ttlSeconds: config.cacheTtlSeconds, max: config.cacheMaxEntries });
 const router = express.Router();
+const hosted = Boolean(process.env.VERCEL) || config.env === 'production';
+const tokenLimiter = createRateLimiter({ limit: 8, windowMs: 60_000 });
+const proxyLimiter = createRateLimiter({ limit: 20, windowMs: 60_000 });
 
 const cached = (key, fn) => cache.getOrSet(key, config.cacheTtlSeconds * 1000, fn).then((r) => r.value);
 const pickProvider = (id) => (id ? getProvider(id) : catalogProviders()[0])
@@ -20,18 +25,23 @@ const positiveInt = (v, fallback, max = 500) => {
 };
 
 router.get('/health', (req, res) => {
-  res.json({ status: 'ok', service: 'moviespro', uptimeSeconds: Math.round(process.uptime()), cache: cache.stats() });
+  res.json({ status: 'ok', service: 'onstream', uptimeSeconds: Math.round(process.uptime()), cache: cache.stats() });
 });
 
 router.get('/config', (req, res) => res.json(publicConfig()));
 
-// --- MoviesPro-native auth (NOT OnStream impersonation) ---
-router.post('/auth/token', (req, res) => {
-  const { subject = 'anonymous', scopes = ['catalog', 'playback'] } = req.body || {};
+// --- Short-lived OnStream client tokens; upstream signing stays server-side ---
+router.post('/auth/token', tokenLimiter, (req, res) => {
   if (!config.authSecret) throw badRequest('AUTH_SECRET is not configured; auth is disabled');
-  res.json({ access_token: issueToken({ sub: subject, scopes }), token_type: 'Bearer', expires_in: 86400 });
+  const scopes = ['playback:resolve', 'playback:read', 'media:proxy'];
+  if (!hosted) scopes.push('downloads:manage');
+  res.json({
+    access_token: issueToken({ sub: `anonymous-${crypto.randomUUID()}`, scopes }, 900),
+    token_type: 'Bearer',
+    expires_in: 900,
+  });
 });
-router.get('/auth/verify', authMiddleware, (req, res) => res.json({ valid: true, claims: req.auth || verifyToken(req.headers.authorization) }));
+router.get('/auth/verify', authMiddleware(), (req, res) => res.json({ valid: true, claims: req.auth || verifyToken(req.headers.authorization) }));
 
 // --- Provider inventory & health ---
 router.get('/providers', (req, res) => res.json({
@@ -151,7 +161,7 @@ router.get('/catalog/genres', async (req, res, next) => {
 });
 
 // --- Playback resolution ---
-router.get('/streams/resolve', authMiddleware, async (req, res, next) => {
+router.get('/streams/resolve', authMiddleware('playback:resolve'), async (req, res, next) => {
   try {
     const { id, provider, season, episode, quality, purpose } = req.query;
     const data = await cached(`streams:${id}:${provider}:${season}:${episode}:${quality}:${purpose}`,
@@ -165,7 +175,7 @@ router.get('/streams/resolve', authMiddleware, async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
-router.get('/subtitles', authMiddleware, async (req, res, next) => {
+router.get('/subtitles', authMiddleware('playback:read'), async (req, res, next) => {
   try {
     const { id, streamId, resourceId, season, episode, provider } = req.query;
     res.json(await cached(`subs:${id}:${streamId}:${resourceId}:${season}:${episode}`,
@@ -175,6 +185,7 @@ router.get('/subtitles', authMiddleware, async (req, res, next) => {
 
 router.post('/subtitles/convert', async (req, res, next) => {
   try {
+    if (hosted) throw providerNotConfigured('subtitle conversion', 'This raw-URL fetch endpoint is disabled on the hosted deployment');
     const { url, headers } = req.body || {};
     if (!url) throw badRequest('url is required');
     res.type('text/vtt').send((await fetchSubtitle(url, headers || {})).body);
@@ -182,7 +193,7 @@ router.post('/subtitles/convert', async (req, res, next) => {
 });
 
 // --- Range-capable media proxy / download ---
-router.all('/media/proxy', authMiddleware, async (req, res, next) => {
+router.all('/media/proxy', proxyLimiter, authMiddleware('media:proxy'), async (req, res, next) => {
   try {
     validateHttpMethod(req.method);
     if (!config.proxyEnabled) throw badRequest('Proxy is disabled');
@@ -198,8 +209,9 @@ router.all('/media/proxy', authMiddleware, async (req, res, next) => {
 });
 
 // --- Download job API (authorized sources only) ---
-router.post('/downloads', authMiddleware, (req, res, next) => {
+router.post('/downloads', authMiddleware('downloads:manage'), (req, res, next) => {
   try {
+    if (hosted) throw providerNotConfigured('downloads', 'Download job state is instance-local and is disabled on the hosted deployment');
     const { url, filename, headers } = req.body || {};
     if (!url) throw badRequest('url is required');
     const job = createJob({ url: String(url), filename, headers: headers || {} });
@@ -210,12 +222,19 @@ router.post('/downloads', authMiddleware, (req, res, next) => {
     res.status(201).json(getJob(job.id));
   } catch (e) { next(e); }
 });
-router.get('/downloads', authMiddleware, (req, res) => res.json({ jobs: listJobs() }));
-router.get('/downloads/:id', authMiddleware, (req, res, next) => {
-  try { res.json(getJob(req.params.id)); } catch (e) { next(e); }
+router.get('/downloads', authMiddleware('downloads:manage'), (req, res) => {
+  if (hosted) return res.status(503).json({ error: { code: 'PROVIDER_NOT_CONFIGURED', message: 'Download job state is instance-local and is disabled on the hosted deployment' } });
+  res.json({ jobs: listJobs() });
 });
-router.all('/downloads/:id/file', authMiddleware, async (req, res, next) => {
+router.get('/downloads/:id', authMiddleware('downloads:manage'), (req, res, next) => {
   try {
+    if (hosted) throw providerNotConfigured('downloads', 'Download job state is instance-local and is disabled on the hosted deployment');
+    res.json(getJob(req.params.id));
+  } catch (e) { next(e); }
+});
+router.all('/downloads/:id/file', authMiddleware('downloads:manage'), async (req, res, next) => {
+  try {
+    if (hosted) throw providerNotConfigured('downloads', 'Download job state is instance-local and is disabled on the hosted deployment');
     validateHttpMethod(req.method);
     const job = getJob(req.params.id);
     setJobStatus(job.id, 'streaming');

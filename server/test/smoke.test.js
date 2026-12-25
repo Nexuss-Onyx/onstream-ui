@@ -117,10 +117,15 @@ test('end-to-end backend wiring against local mock upstream', async (t) => {
   assert.equal((await get('/api/catalog/genres')).json.genres[0].name, 'Action');
 
   const token = (await (await fetch(`${base}/api/auth/token`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ subject: 'attacker-controlled', scopes: ['admin', 'root'] }),
   })).json()).access_token;
   assert.ok(token);
-  assert.equal((await get('/api/auth/verify', { authorization: `Bearer ${token}` })).status, 200);
+  const verifiedToken = await get('/api/auth/verify', { authorization: `Bearer ${token}` });
+  assert.equal(verifiedToken.status, 200);
+  assert.match(verifiedToken.json.claims.sub, /^anonymous-/);
+  assert.deepEqual(verifiedToken.json.claims.scopes, ['playback:resolve', 'playback:read', 'media:proxy', 'downloads:manage']);
+  assert.equal(verifiedToken.json.claims.exp - verifiedToken.json.claims.iat, 900);
   assert.equal((await get('/api/auth/verify')).status, 401);
 
   const streams = await get('/api/streams/resolve?id=42&quality=1080p', { authorization: `Bearer ${token}` });

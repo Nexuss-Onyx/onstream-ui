@@ -1,212 +1,134 @@
 use futures_util::StreamExt;
-use reqwest::{Client, Url, header::ACCEPT, redirect::Policy};
+use reqwest::{
+    Client, Method, Url,
+    header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
+    redirect::Policy,
+};
 use serde::Serialize;
 use serde_json::Value;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
-const CONFIG_URL: &str = "https://api.filmdoos.com/v2/client-config";
-const CONFIG_HOST: &str = "api.filmdoos.com";
-const CONFIG_PATH: &str = "/v2/client-config";
-const MAX_CONFIG_BYTES: usize = 65_536;
-const REQUIRED_KEYS: [&str; 5] = [
-    "configVersion",
-    "fallbackApi",
-    "media_resolution",
-    "update_config_source",
-    "update_config_v2",
-];
+const MAX_RESPONSE_BYTES: usize = 1_048_576;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct RuntimeConfigResult {
-    ok: bool,
-    phase: &'static str,
-    endpoint: &'static str,
-    http_status: Option<u16>,
-    detail: String,
-    fetched_at_epoch_ms: Option<u128>,
-    document_keys: Vec<&'static str>,
+struct BackendResponse {
+    status: u16,
+    endpoint: String,
+    body: Value,
 }
 
-impl RuntimeConfigResult {
-    fn failure(phase: &'static str, code: &'static str, status: Option<u16>) -> Self {
-        let detail = match code {
-            "invalid-endpoint" => "The configured endpoint did not pass the HTTPS host and path allowlist.".to_string(),
-            "client-build-failed" => "The secure HTTP client could not be initialized.".to_string(),
-            "timeout" => "The request timed out after 10 seconds. Check connectivity and retry.".to_string(),
-            "transport" => "The request could not connect. Check internet access, DNS, TLS, and device date/time.".to_string(),
-            "redirect-rejected" => format!("The endpoint returned HTTP {} and attempted to redirect. Redirects are not followed.", status.unwrap_or_default()),
-            "http-error" => format!("The endpoint returned HTTP {} instead of a successful response.", status.unwrap_or_default()),
-            "config-too-large" => "The response exceeded the 65,536-byte configuration limit.".to_string(),
-            "body-read-failed" => "The response body ended before it could be read completely.".to_string(),
-            "empty-body" => "The endpoint returned a successful status but no response body.".to_string(),
-            "invalid-json" => "The response body was not valid JSON.".to_string(),
-            "schema-mismatch" => "The JSON response did not contain the required routing-document fields.".to_string(),
-            _ => "The configuration request failed before validation completed.".to_string(),
-        };
-        Self {
-            ok: false,
-            phase,
-            endpoint: CONFIG_URL,
-            http_status: status,
-            detail,
-            fetched_at_epoch_ms: None,
-            document_keys: Vec::new(),
-        }
+fn configured_backend_origin() -> Result<Url, String> {
+    let raw = option_env!("ONSTREAM_BACKEND_ORIGIN")
+        .unwrap_or("")
+        .trim()
+        .trim_end_matches('/');
+    if raw.is_empty() {
+        return Err("This Android build has no ONSTREAM_BACKEND_ORIGIN. Set the backend origin in the build environment and rebuild the APK.".to_string());
     }
-
-    fn success(status: u16) -> Self {
-        Self {
-            ok: true,
-            phase: "validated",
-            endpoint: CONFIG_URL,
-            http_status: Some(status),
-            detail: "The routing document was fetched and all required fields were validated. Configuration values are kept out of the webview.".to_string(),
-            fetched_at_epoch_ms: SystemTime::now().duration_since(UNIX_EPOCH).ok().map(|duration| duration.as_millis()),
-            document_keys: REQUIRED_KEYS.to_vec(),
-        }
+    let url =
+        Url::parse(raw).map_err(|_| "ONSTREAM_BACKEND_ORIGIN is not a valid URL.".to_string())?;
+    let local = matches!(
+        url.host_str(),
+        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+    );
+    if (url.scheme() != "https" && !(cfg!(debug_assertions) && local))
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || url.path() != "/"
+    {
+        return Err("ONSTREAM_BACKEND_ORIGIN must be an HTTPS origin without credentials, path, query, or fragment.".to_string());
     }
-
-    fn schema_failure(status: u16, missing: &[&'static str]) -> Self {
-        Self {
-            ok: false,
-            phase: "schema-validation",
-            endpoint: CONFIG_URL,
-            http_status: Some(status),
-            detail: format!(
-                "Required routing-document fields were missing: {}.",
-                missing.join(", ")
-            ),
-            fetched_at_epoch_ms: None,
-            document_keys: Vec::new(),
-        }
-    }
-}
-
-fn endpoint_is_allowed() -> bool {
-    Url::parse(CONFIG_URL)
-        .map(|url| {
-            url.scheme() == "https"
-                && url.host_str() == Some(CONFIG_HOST)
-                && url.path() == CONFIG_PATH
-                && url.username().is_empty()
-                && url.password().is_none()
-                && url.query().is_none()
-                && url.fragment().is_none()
-        })
-        .unwrap_or(false)
-}
-
-fn has_required_schema(payload: &Value) -> bool {
-    let required = |value: &Value| {
-        value
-            .as_object()
-            .map(|object| REQUIRED_KEYS.iter().all(|key| object.contains_key(*key)))
-            .unwrap_or(false)
-    };
-    required(payload) || payload.get("data").map(required).unwrap_or(false)
-}
-
-fn missing_required_keys(payload: &Value) -> Vec<&'static str> {
-    let root = payload.as_object();
-    let data = payload.get("data").and_then(Value::as_object);
-    let object = [root, data].into_iter().flatten().min_by_key(|object| {
-        REQUIRED_KEYS
-            .iter()
-            .filter(|key| !object.contains_key(**key))
-            .count()
-    });
-    REQUIRED_KEYS
-        .iter()
-        .copied()
-        .filter(|key| {
-            object
-                .map(|object| !object.contains_key(*key))
-                .unwrap_or(true)
-        })
-        .collect()
+    Ok(url)
 }
 
 #[tauri::command]
-async fn fetch_runtime_config() -> RuntimeConfigResult {
-    if !endpoint_is_allowed() {
-        return RuntimeConfigResult::failure("endpoint-validation", "invalid-endpoint", None);
+async fn backend_request(
+    path: String,
+    method: Option<String>,
+    body: Option<Value>,
+    authorization: Option<String>,
+) -> Result<BackendResponse, String> {
+    if !path.starts_with("/api/") || path.starts_with("//") || path.contains("..") {
+        return Err("Backend requests must target a path under /api/.".to_string());
     }
+    let base = configured_backend_origin()?;
+    let url = base
+        .join(&path)
+        .map_err(|_| "The backend request URL is invalid.".to_string())?;
+    if url.origin() != base.origin() || !url.path().starts_with("/api/") {
+        return Err("The backend request escaped the configured API origin.".to_string());
+    }
+    let method = match method
+        .as_deref()
+        .unwrap_or("GET")
+        .to_ascii_uppercase()
+        .as_str()
+    {
+        "GET" => Method::GET,
+        "POST" => Method::POST,
+        _ => return Err("Only GET and POST backend requests are supported.".to_string()),
+    };
 
-    let client = match Client::builder()
-        .timeout(Duration::from_secs(10))
+    let client = Client::builder()
+        .timeout(Duration::from_secs(35))
         .redirect(Policy::none())
         .build()
-    {
-        Ok(client) => client,
-        Err(_) => return RuntimeConfigResult::failure("http-client", "client-build-failed", None),
-    };
+        .map_err(|_| "The secure backend HTTP client could not be initialized.".to_string())?;
+    let mut request = client
+        .request(method.clone(), url.clone())
+        .header(ACCEPT, "application/json");
+    if let Some(value) = authorization {
+        if value.len() > 4096 || value.contains('\r') || value.contains('\n') {
+            return Err("The authorization header is invalid.".to_string());
+        }
+        request = request.header(AUTHORIZATION, value);
+    }
+    if method == Method::POST {
+        request = request
+            .header(CONTENT_TYPE, "application/json")
+            .json(&body.unwrap_or(Value::Null));
+    } else if body.is_some() {
+        return Err("GET backend requests cannot include a body.".to_string());
+    }
 
-    let response = match client
-        .get(CONFIG_URL)
-        .header(ACCEPT, "application/json")
+    let response = request
         .send()
         .await
-    {
-        Ok(response) => response,
-        Err(error) if error.is_timeout() => {
-            return RuntimeConfigResult::failure("fetch", "timeout", None);
-        }
-        Err(_) => return RuntimeConfigResult::failure("fetch", "transport", None),
-    };
-
+        .map_err(|_| "The OnStream backend could not be reached. Check the configured deployment origin and device connectivity.".to_string())?;
     let status = response.status().as_u16();
-    if response.status().is_redirection() {
-        return RuntimeConfigResult::failure("http-status", "redirect-rejected", Some(status));
-    }
-    if !response.status().is_success() {
-        return RuntimeConfigResult::failure("http-status", "http-error", Some(status));
-    }
-    if response
-        .content_length()
-        .map(|length| length > MAX_CONFIG_BYTES as u64)
-        .unwrap_or(false)
-    {
-        return RuntimeConfigResult::failure("response-size", "config-too-large", Some(status));
-    }
-
     let mut stream = response.bytes_stream();
-    let mut body = Vec::new();
+    let mut bytes = Vec::new();
     while let Some(chunk) = stream.next().await {
-        let chunk = match chunk {
-            Ok(chunk) => chunk,
-            Err(_) => {
-                return RuntimeConfigResult::failure(
-                    "response-body",
-                    "body-read-failed",
-                    Some(status),
-                );
-            }
-        };
-        if body.len().saturating_add(chunk.len()) > MAX_CONFIG_BYTES {
-            return RuntimeConfigResult::failure("response-size", "config-too-large", Some(status));
+        let chunk = chunk.map_err(|_| {
+            "The backend response ended before it could be read completely.".to_string()
+        })?;
+        if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            return Err("The backend response exceeded the 1 MiB client limit.".to_string());
         }
-        body.extend_from_slice(&chunk);
+        bytes.extend_from_slice(&chunk);
     }
-
-    if body.is_empty() {
-        return RuntimeConfigResult::failure("response-body", "empty-body", Some(status));
-    }
-    let payload: Value = match serde_json::from_slice(&body) {
-        Ok(payload) => payload,
-        Err(_) => return RuntimeConfigResult::failure("json-parse", "invalid-json", Some(status)),
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice::<Value>(&bytes)
+            .map_err(|_| format!("The backend returned HTTP {status} with a non-JSON response."))?
     };
-    if !has_required_schema(&payload) {
-        return RuntimeConfigResult::schema_failure(status, &missing_required_keys(&payload));
-    }
 
-    RuntimeConfigResult::success(status)
+    Ok(BackendResponse {
+        status,
+        endpoint: url.to_string(),
+        body,
+    })
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![fetch_runtime_config])
+        .invoke_handler(tauri::generate_handler![backend_request])
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -218,5 +140,5 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("error while building tauri application");
+        .expect("error while building Tauri application");
 }

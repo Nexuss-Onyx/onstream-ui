@@ -33,11 +33,12 @@ export const config = {
   host: process.env.HOST || '0.0.0.0',
   env: process.env.NODE_ENV || 'development',
   authSecret: process.env.AUTH_SECRET || '',
+  allowedOrigins: list(process.env.ONSTREAM_ALLOWED_ORIGINS),
   cacheTtlSeconds: int(process.env.CACHE_TTL_SECONDS, 300),
   cacheMaxEntries: int(process.env.CACHE_MAX_ENTRIES, 2000),
   requestTimeoutMs: Math.min(60000, Math.max(1000, int(process.env.REQUEST_TIMEOUT_MS, 20000))),
   maxRetries: Math.min(5, Math.max(0, int(process.env.MAX_RETRIES, 2))),
-  proxyEnabled: bool(process.env.PROXY_ENABLED, true),
+  proxyEnabled: bool(process.env.PROXY_ENABLED, false),
   proxyAllowedHosts: list(process.env.PROXY_ALLOWED_HOSTS),
   downloadAllowedHosts: list(process.env.DOWNLOAD_ALLOWED_HOSTS),
 
@@ -106,7 +107,7 @@ export function publicConfig() {
   const operatorUpstreamReady = config.upstream.enabled && config.upstream.baseUrls.length > 0;
   const runtimeRequestConfigured = validBase64Secret(config.upstream.gatewaySecretB64);
   return {
-    name: 'MoviesPro',
+    name: 'OnStream',
     version: '1.0.0',
     tmdbConfigured: config.tmdb.enabled && Boolean(config.tmdb.apiKey),
     authRequired: Boolean(config.authSecret),

@@ -4,14 +4,21 @@
   "private": true,
   "description": "OnStream Android app and provider backend",
   "type": "module",
+  "engines": {
+    "node": "22.x"
+  },
   "workspaces": ["server"],
   "scripts": {
     "dev": "npm --workspace server run dev",
     "start": "npm --workspace server run start",
-    "check": "node --check server/src/index.js && node --check client/app.js",
+    "check": "node --check server/src/index.js && node --check server/src/app.js && node --check src/index.js && node --check client/app.js",
     "build:frontend": "node scripts/build-frontend.mjs",
+    "vercel-build": "npm run build:frontend",
     "serve:frontend": "node scripts/serve-frontend.mjs",
     "tauri": "tauri"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1"

@@ -14,35 +14,37 @@
     <p class="eyebrow">ONSTREAM</p>
     <div id="loading-state" class="loading-state">
       <span class="spinner" aria-hidden="true"></span>
-      <h1>Loading configuration</h1>
-      <p id="loading-message">Connecting to the secure runtime configuration endpoint…</p>
+      <h1>Connecting to OnStream</h1>
+      <p id="loading-message">Checking the secure backend and required runtime configuration…</p>
     </div>
     <div id="error-state" class="error-state" hidden>
       <div class="error-icon" aria-hidden="true">!</div>
-      <h1>Configuration could not be loaded</h1>
-      <p class="error-lead">OnStream needs a valid runtime configuration before it can open.</p>
+      <h1>Backend is not ready</h1>
+      <p class="error-lead">OnStream stays on this screen until its backend is reachable and the required runtime configuration is valid.</p>
       <dl class="error-details">
         <div><dt>Phase</dt><dd id="error-phase">—</dd></div>
         <div><dt>Endpoint</dt><dd id="error-endpoint">—</dd></div>
         <div><dt>HTTP status</dt><dd id="error-status">Not received</dd></div>
         <div><dt>Details</dt><dd id="error-reason">—</dd></div>
       </dl>
-      <button id="retry-button" class="primary-button">Retry configuration fetch</button>
+      <button id="retry-button" class="primary-button" type="button">Retry backend check</button>
     </div>
   </section>
 
   <main id="application" class="application" hidden>
     <header class="topbar">
       <div class="brand-lockup"><span class="brand-mark small" aria-hidden="true">O</span><span>OnStream</span></div>
-      <button id="refresh-button" class="text-button" type="button">Refresh config</button>
+      <button id="refresh-button" class="text-button" type="button">Refresh status</button>
     </header>
     <section id="page-content" class="page-content" aria-live="polite"></section>
     <nav class="bottom-nav" aria-label="Primary navigation">
       <button class="nav-button active" data-page="home" type="button">Home</button>
       <button class="nav-button" data-page="search" type="button">Search</button>
-      <button class="nav-button" data-page="settings" type="button">Status</button>
+      <button class="nav-button" data-page="status" type="button">Status</button>
     </nav>
   </main>
+  <script src="./app-config.js"></script>
+  <script src="./app-config.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

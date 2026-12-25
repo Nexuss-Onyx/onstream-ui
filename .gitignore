@@ -6,6 +6,7 @@ npm-debug.log*
 .DS_Store
 /tmp/
 /dist/
+/public/
 /src-tauri/target/
 /src-tauri/gen/android/.gradle/
 /src-tauri/gen/android/app/build/

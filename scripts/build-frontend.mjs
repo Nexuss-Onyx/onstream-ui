@@ -1,12 +1,26 @@
-import { mkdir, rm, copyFile } from 'node:fs/promises';
+import { mkdir, rm, copyFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
 const source = resolve(root, 'client');
-const output = resolve(root, 'dist');
+const outputs = [resolve(root, 'dist'), resolve(root, 'public')];
 const files = ['index.html', 'app.js', 'styles.css'];
+const backendOrigin = String(process.env.ONSTREAM_BACKEND_ORIGIN || '').trim().replace(/\/$/, '');
+if (backendOrigin) {
+  const parsed = new URL(backendOrigin);
+  if (parsed.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(parsed.hostname)) {
+    throw new Error('ONSTREAM_BACKEND_ORIGIN must use HTTPS outside local development.');
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== '/') {
+    throw new Error('ONSTREAM_BACKEND_ORIGIN must be an origin only, without credentials, path, query, or fragment.');
+  }
+}
+const configScript = `window.__ONSTREAM_CONFIG__ = Object.freeze({ backendOrigin: ${JSON.stringify(backendOrigin)} });\n`;
 
-await rm(output, { recursive: true, force: true });
-await mkdir(output, { recursive: true });
-for (const file of files) await copyFile(resolve(source, file), resolve(output, file));
-console.log(`Bundled ${files.length} live app files into ${output}`);
+for (const output of outputs) {
+  await rm(output, { recursive: true, force: true });
+  await mkdir(output, { recursive: true });
+  for (const file of files) await copyFile(resolve(source, file), resolve(output, file));
+  await writeFile(resolve(output, 'app-config.js'), configScript, 'utf8');
+}
+console.log(`Bundled ${files.length} app files plus runtime origin config into dist/ and public/.`);
