@@ -1,8 +1,10 @@
 import { chmod, mkdir, rm, copyFile, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-import { build } from 'esbuild';
 
 const root = resolve(import.meta.dirname, '..');
+const workspaceRequire = createRequire(resolve(root, 'server/package.json'));
+const { build } = workspaceRequire('esbuild');
 const source = resolve(root, 'client');
 const outputs = [resolve(root, 'dist'), resolve(root, 'public')];
 const staticFiles = ['index.html', 'styles.css'];
