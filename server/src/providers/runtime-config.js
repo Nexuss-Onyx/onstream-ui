@@ -135,7 +135,7 @@ export async function loadRuntimeConfig({ force = false } = {}) {
       const document = normalizeRoutingDocument(payload);
       if (!document) throw new Error('routing-document-schema-mismatch');
       const fetchedAt = new Date().toISOString();
-      const value = { baseUrl: url.origin, document };
+      const value = { configBaseUrl: url.origin, document };
       cached = { value, expiresAt: Date.now() + SUCCESS_TTL_MS };
       nextAttemptAt = 0;
       lastStatus = {

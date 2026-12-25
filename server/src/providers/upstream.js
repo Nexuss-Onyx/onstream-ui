@@ -8,6 +8,12 @@ import { loadRuntimeConfig, runtimeConfigStatus } from './runtime-config.js';
 import { resolveClientInformation } from './client-info.js';
 
 const u = () => config.upstream;
+export const NATIVE_RUNTIME_BFF_BASE_URL = 'https://api6.aoneroom.com';
+
+export function selectRuntimeBffBaseUrl(configBaseUrl, environment = config.env) {
+  return environment === 'test' ? configBaseUrl : NATIVE_RUNTIME_BFF_BASE_URL;
+}
+
 const DYNAMIC_PATHS = {
   search: '/wefeed-mobile-bff/subject-api/search/v2',
   suggest: '/wefeed-mobile-bff/subject-api/search/suggest',
@@ -106,7 +112,6 @@ function dynamicRequest(operation, vars) {
   const host = 'moviebox.ph';
   switch (operation) {
     case 'search':
-      query.set('host', host);
       body.keyword = String(vars.query || vars.keyword || '').trim();
       body.page = Number(vars.page) || 1;
       body.perPage = 10;
@@ -170,7 +175,7 @@ async function activeUpstream() {
   return {
     ...c,
     enabled: true,
-    baseUrls: [runtime.baseUrl],
+    baseUrls: [selectRuntimeBffBaseUrl(runtime.configBaseUrl)],
     hostParam: 'host',
     hostValue: 'moviebox.ph',
     bearerToken: '',

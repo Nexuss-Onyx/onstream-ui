@@ -1,8 +1,8 @@
 # OnStream client study (from RE evidence)
 
-> Source: `../onstream-rev-review/reports/*` and `../onstream-rev-review/re_artifacts/*` (evidence-first, static RE). No successful live config payload or downstream flow was verified.
+> Source: `../onstream-rev-review/reports/*` and `../onstream-rev-review/re_artifacts/*` (evidence-first, static RE). A fresh-start config request returned HTTP 200 with a 613-byte routing document; live downstream flow was not verified.
 
-> Runtime-config evidence: the native client appends `GET /v2/client-config` to a normalized base returned by a routing service; `api6.aoneroom.com` is the built-in primary. Four additional Aoneroom hosts are documented separately, but the config callsite does not show a retry loop over them. Previous authorized direct probes of all five candidate URLs returned HTTP 404; this is not a captured native failover sequence. Exact runtime host selection and request cadence remain unverified.
+> Runtime-config evidence: on a fresh install, the native client initializes `last_winner` to `https://api.filmdoos.com`; it appends `GET /v2/client-config` to a normalized routing-service base. Ordinary signed BFF calls default separately to `api6.aoneroom.com`. The config callsite does not show a retry loop over the four separately documented Aoneroom hosts. The Filmdoos config request returned HTTP 200; two API6 searches returned HTTP 403, including the source-matched request without the filtered `host` query. This does not establish native failover or live catalog availability.
 
 ## 1) High-level architecture
 - Android app `com.community.newroom` (OnStream v1.3.0, minSdk 24 / targetSdk 35).
@@ -49,7 +49,7 @@ All under `/wefeed-mobile-bff/` (CONFIRMED from decompiled `AB.me`, `AB.t01`, `A
 
 ## 6) What MoviesPro implements
 - A partial, config-driven **Aoneroom-compatible** adapter. Runtime `/api/bootstrap` requests only `/v2/client-config`; it does not reproduce OnStream's routing manager, embedded fallback, manifest/kill-switch flow, or tab/session bootstrap.
-- Runtime-config mode maps supported search, suggest, detail, season-info, play-info v1, resource, and caption operations. The matching live service behavior has not been verified; the last authorized config request returned 404 on the primary and four documented Aoneroom fallback hosts.
+- Runtime-config mode maps supported search, suggest, detail, season-info, play-info v1, resource, and caption operations. Fresh-start config now returns HTTP 200 from Filmdoos; two signed searches at the separate API6 BFF base returned HTTP 403, including a source-matched request without the filtered `host` query. Live catalog/detail/playback behavior remains unverified.
 - An optional TMDB metadata provider, plus stream-selection/ranking, subtitle normalization/conversion, Range proxy, and download code paths.
 - A responsive preview UI is present under `client/`; local feeds remain preview data. No bundled gateway secrets or resolver-script execution.
 

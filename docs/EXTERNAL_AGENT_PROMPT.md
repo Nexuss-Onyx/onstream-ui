@@ -8,7 +8,7 @@ Copy/paste the entire prompt below to the external agent. The repo docs and `../
 
 You are working in `/home/nexuss0781/Desktop/Nex/MoviesPro`.
 
-**Role & scope:** The MoviesPro backend API, provider wiring, UI, docs, and tests are implemented; the automated tests use local loopback/mock upstreams. Direct probes of the documented `/v2/client-config` path on the built-in primary and four separately documented Aoneroom hosts each returned HTTP 404; this does not establish a native client retry sequence, and live backend end-to-end behavior is **not verified**. Your job is to continue the requested UI/client integration and correct documented gaps without overstating live results. **Do not redesign the backend contract.** Do not bundle any proprietary secrets, tokens, or scraper/resolver scripts.
+**Role & scope:** Continue the authorized backend-only, source-supported integration in this repository; do not edit the UI or deploy. The fresh-start Filmdoos `/v2/client-config` request returned HTTP 200 (613-byte routing document); two signed searches to API6 returned HTTP 403. Local tests use loopback/mock upstreams; live catalog/detail/playback behavior remains unverified. Correct documented gaps without overstating live results. **Do not redesign the backend contract.** Do not bundle any proprietary secrets, tokens, or scraper/resolver scripts.
 
 The user's product goal: a MoviesPro app that approaches the OnStream user experience without asking end users to configure TMDB. This is the product goal, not a claim that the current adapter already provides all feeds, playback, or live service availability.
 
@@ -37,7 +37,7 @@ Read-only RE evidence (do not modify): `../onstream-rev-review/reports/FINAL_RE_
 ### 2.1 Target identity & status
 - App: `OnStream v1.3.0 Dec 2026`, package `com.community.newroom`, versionName `os.3.0.15.5000.03`, versionCode `50050003`, minSdk 24 / targetSdk 35, 26 permissions.
 - APK SHA-256: `7606d3b365b7f55adc6c8f399a5d9debb24e46668cd828211de4fe6aaa7adcba` (verified in `../onstream-rev-review/re_artifacts/meta/apk.sha256`).
-- Source analysis is static. Previous authorized direct probes of `/v2/client-config` at the built-in primary and four separately documented hosts each returned HTTP 404; this was not a captured native failover sequence. No successful config payload, runtime traffic capture, token issuance, or live downstream flow was verified; exact host selection and failover order remain unknown. Do not retry private endpoints without fresh authorization or fabricate runtime data.
+- Source analysis is static. The fresh-start Filmdoos config request returned HTTP 200; two signed API6 searches returned HTTP 403. This is not a captured native failover sequence; no live detail/playback flow or token issuance was verified, and the reason for the BFF denial is unknown. The owner authorized private endpoint checks for this task; stay within documented operations and do not fabricate runtime data or use embedded secrets.
 - Security rating from RE: **4/10 (weak)** — hardcoded shared gateway secret in DEX + resolver JS, additional provider keys in scripts, exported `PlaybackHandoffService`, WebView JS bridge, no app-level cert pinning (INFERRED). Offsets: SHA-256 script/WASM pinning, kill-switch, log/URL redaction, targetSdk 35.
 
 ### 2.2 Runtime-config and no-TMDB source evidence (static; not a verified cold-start sequence)
@@ -223,7 +223,7 @@ Allowed with tests and doc updates: extra normalized passthroughs for RE-confirm
 1. **No proprietary secrets:** never extract, embed, commit, or display the OnStream/MovieBox/Aoneroom gateway secret, `VERSION_ONE_GATEWAY_SECRET`, provider AES/HMAC/TMDB keys, runtime `authorization_token`, or device/session credentials. Keep `/api/bootstrap` redaction intact. `../onstream-rev-review/re_artifacts/decoded/` is byte-exact integrity evidence — do not modify it or copy secret values from it.
 2. **No client impersonation or scraper/anti-bot execution:** do not bundle or run the 15 OnStream resolver JS/WASM scripts, do not reproduce provider anti-bot/WASM/crypto bypasses, do not implement DRM circumvention or paywall/ToS bypass. The generic upstream adapter is only for APIs the operator is legally authorized to use.
 3. **Keep security guardrails:** host allowlists on proxy/download, GET/HEAD-only media proxy, secret-free logs, no leaked signed URLs/tokens in UI state or telemetry.
-4. **Evidence honesty:** label claims `CONFIRMED`/`INFERRED`/`BLOCKED`; never claim a live endpoint works unless verified at runtime. Direct probes of `/v2/client-config` on five documented hosts returned 404; this is not proof of native failover. Do not retry private endpoints without fresh authorization. Do not fabricate DTOs or capture files.
+4. **Evidence honesty:** label claims `CONFIRMED`/`INFERRED`/`BLOCKED`; never claim a live endpoint works unless verified at runtime. Config is confirmed reachable at Filmdoos (HTTP 200); source-matched API6 search returned HTTP 403, with the cause unknown. The owner authorized private endpoint checks for this task. Do not fabricate DTOs or capture files.
 5. **Scope:** do not edit `../onstream-rev-review/`; backend contract changes must be documented in `openapi.json` + `docs/BACKEND_WIRING.md` and covered by tests.
 
 ---

@@ -1,41 +1,38 @@
 # OnStream runtime configuration and MoviesPro: evidence vs implementation
 
-This document separates what the supplied OnStream source evidence shows from what MoviesPro currently implements. The OnStream findings are static reverse-engineering evidence, not a live service contract. See [`RUNTIME_CONFIG_VERIFICATION.md`](RUNTIME_CONFIG_VERIFICATION.md) for the local implementation and the last authorized runtime result.
+This document separates what the supplied OnStream source shows from what MoviesPro implements. Static APK evidence establishes request construction, not current server acceptance or complete response schemas. See [`RUNTIME_CONFIG_VERIFICATION.md`](RUNTIME_CONFIG_VERIFICATION.md) for current live results and test boundaries.
 
 ## What the OnStream source shows
 
-### Runtime configuration request
+### Separate config and BFF bases
 
-The client constructs **`GET /v2/client-config`** by appending the path to a normalized base returned by its routing service. The built-in primary base is `https://api6.aoneroom.com`; a separate static list declares `api4sg`, `api5`, `api4`, and `api3` Aoneroom bases. The config-request callsite itself does not show a loop across those fallback hosts, so do not claim that the config endpoint is retried across all of them.
+- The app fetches `GET /v2/client-config` by appending that path to the selected routing base. On a fresh install, startup initializes `last_winner` to `https://api.filmdoos.com`; a persisted winner may select another base (`MovieBoxApplication.java:537–542`, `AB_me.java:1090–1105,3586–3619`). The request callsite does not establish automatic iteration over the separately listed Aoneroom hosts.
+- Ordinary signed BFF calls use a different default: `AB.me` initializes `A` to `https://api6.aoneroom.com`, and dispatch chooses a request-specific base only when one is supplied (`AB_me.java:108–116,1522–1560`). The search call passes no base override, so it uses API6.
+- The observed `/v2/client-config` response is a routing document with keys `configVersion`, `fallbackApi`, `media_resolution`, `update_config_source`, and `update_config_v2`. It does not supply the BFF signing material or client information. The local resolver fallback DTO in `AB_aM.java` case 10 is separate; MoviesPro does not reuse embedded APK signing values.
 
-The app persists a last-known-good routing document and supplies a current-routing snapshot to the client. Static excerpts establish that routing can influence the selected base, but they do not establish which base was selected for a particular run or the exact refresh cadence.
+### Signed BFF request behavior
 
-The response DTO contains `base_url`, `gateway_secret`, `client_information`, `user_agent`, and optional `authorization_token`. Values are sensitive and are not repeated here. The native app also has a built-in fallback configuration; MoviesPro intentionally does not extract or reuse APK-embedded credentials.
+- The BFF helper builds `x-tr-signature` from the timestamp/version envelope and HMAC-MD5 of uppercase method, newline, and signed path; `AB.bp.b` encodes the HMAC bytes as Base64 (`AB_me.java:1710–1725,1777–1781`). The helper can canonicalize query parameters into the signed path when request flags enable it.
+- The search call constructs a DTO containing `host=moviebox.ph`, but its host-inclusion flag is false; the helper removes `host` before dispatch. Its query-signing flag is off, so the search signature covers the path without a query (`AB_t01.java:2726–2799`; `AB_me.java:1574–1594,1611–1725`). The request body contains `keyword`, `page`, and `perPage=10`, with optional filters.
+- Common headers include `User-Agent: okhttp/4.12.0`, play/family/idle modes, client-info, and client-status. Without bearer authorization, the app derives `X-Client-Token` from the timestamp using MD5 (`AB_me.java:1751–1776,1812–1828`).
 
-**Source locations:** `../onstream-rev-review/re_artifacts/jadx/snippets/AB_me.java:1090-1105, 3586-3619`; `AB_He.java:11-15`; `AB_xF1.java:14-20`; `com_community_newroom_MovieBoxApplication.java:495-503, 625-656`; `AB_am2.java:194-207`.
+### Client information is local
 
-### Downstream requests
-
-The static evidence documents Aoneroom `/wefeed-mobile-bff/*` operations for catalog/search/detail and playback. The signed BFF request path constructs `x-tr-signature` and common client headers, while the client-config request is built separately and is documented as unsigned. The source establishes request construction and DTO parsing, not current server acceptance or complete response schemas.
-
-The bundled MovieBox resolver explicitly fans out configured candidate hosts for its `play-info/v2` path. That behavior is limited to that resolver operation and must not be generalized to `/v2/client-config` or every catalog request.
-
-A static review found no app-side TMDB catalog API call in the inspected native-client code; this is a source finding, not proof about every possible deployment or external resolver. Third-party resolver assets are outside MoviesPro's runtime implementation.
+`X-Client-Info` is serialized from an Android model; it is not fetched from `/v2/client-config`. Startup applies package `com.community.newroom`, version `os.3.0.15.5000.03`, and code `50050003` (`MovieBoxApplication.java:547–550`). The factory reads device/runtime values such as OS release, brand/model, locale, network, timezone, SIM operator, and local identifiers (`AB.x01`). Ordinary requests select install channel `ps` and generate a per-request `device_id` (`AB_me.java:2047–2081`).
 
 ## What MoviesPro implements
 
-- Runtime mode requests only the documented `/v2/client-config` endpoint from its server process. By default that is `https://api6.aoneroom.com/v2/client-config`; an optional override is restricted to the documented Aoneroom hosts and the same config path.
-- Returned config values stay in server memory. Public bootstrap/provider responses expose readiness metadata, not credentials.
-- MoviesPro does not consume OnStream's persisted routing document and does not use the native embedded fallback. Its default runtime-config fetch has one candidate URL; the returned `base_url` is used for later supported API requests.
-- The browser home/discover feeds remain local preview content. After config is loaded, search/detail/playback requests can be attempted for live-provider items, but a loaded config is not a health check.
-- The adapter is partial: it does not reproduce all native client headers and routing behavior; playback v2 and full resource fallback semantics are not implemented as the native resolver does. Response mapping remains subject to live schema verification.
+- Runtime mode fetches `https://api.filmdoos.com/v2/client-config` by default. The server validates the observed routing-document shape, keeps values in memory, and returns redacted status only.
+- Production BFF calls use the source-backed API6 default separately from the config URL. The runtime search adapter sends the documented POST body, omits the filtered `host` query, and signs the path with Base64 HMAC output. Tests use loopback mocks.
+- MoviesPro creates the APK-shaped client-info DTO without reading an owner device. It uses the static app constants, generated backend IDs, and explicit placeholders for unavailable Android runtime values; these placeholders are not actual device data. An optional profile override remains server-only.
+- The adapter is partial: it maps supported search, suggest, detail, season-info, play-info v1, resource, and caption operations, but does not reproduce the full Android runtime profile, all request variants, or the resolver’s playback flow. Home/discover/trending remain local preview content.
 
 ## Runtime and test status
 
-During the previous explicitly authorized local run on 2026-12-25, `GET /v2/client-config` returned **HTTP 404** from `api6.aoneroom.com` and the four documented Aoneroom fallback hosts. The local `/api/bootstrap` route returned HTTP 200 with runtime config marked unavailable and no config values exposed. No live search, detail, play-info, resource, captions, or stream playback request was completed.
-
-MoviesPro's automated tests use loopback/mock upstreams. They demonstrate local request handling and redaction, not successful access to Aoneroom. The current task did not retry private upstream requests.
+- `GET /v2/client-config` on the fresh-start Filmdoos base returned **HTTP 200, 613 bytes**; the local bootstrap also reported that routing document available.
+- Two live signed search requests to the API6 BFF base returned **HTTP 403**. The first included the host query; after source verification, the second omitted it and still returned 403. The response did not identify the rejected requirement. No other host or signature variant was tried.
+- Detail, play-info, resource, captions, and playback were not attempted because search remained denied. The local test suite passes **9/9**; tests use mocks and do not prove live API availability.
 
 ## Corrected summary
 
-The source-backed endpoint remains **`/v2/client-config`**, appended to the native client's selected base; no different endpoint is established. MoviesPro has a locally tested partial adapter, but its latest authorized runtime-config attempt returned 404 and live backend end-to-end behavior is **not verified**. Do not describe it as having the exact same OnStream bootstrap or as a proven live movie service.
+The source confirms that config retrieval and ordinary BFF requests use separate bases: fresh-start config uses Filmdoos, while the search request uses API6 with no outgoing `host` query. MoviesPro now matches those source details and passes its local tests. The config fetch is live, but the source-matched signed search still returns HTTP 403, so catalog, detail, and playback access are **not verified end-to-end**. The 403 cause remains unknown, and the synthetic client-info still differs from Android runtime values. No UI files were changed and nothing was deployed.

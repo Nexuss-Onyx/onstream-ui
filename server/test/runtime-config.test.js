@@ -96,6 +96,8 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
 
   const { config } = await import('../src/config.js');
   const { clearRuntimeConfigCache } = await import('../src/providers/runtime-config.js');
+  const { loadRuntimeConfig } = await import('../src/providers/runtime-config.js');
+  const { NATIVE_RUNTIME_BFF_BASE_URL, selectRuntimeBffBaseUrl } = await import('../src/providers/upstream.js');
   const { createApp } = await import('../src/index.js');
   const server = http.createServer(createApp());
   const port = await listen(server);
@@ -124,6 +126,11 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
     assert.equal(JSON.stringify(bootstrap.body).includes('must-not-be-used'), false);
   }
   assert.equal(configRequestCount, 1, 'concurrent bootstrap requests share one config fetch');
+  const runtime = await loadRuntimeConfig();
+  assert.equal(runtime.configBaseUrl, `http://127.0.0.1:${mockPort}`);
+  assert.equal(NATIVE_RUNTIME_BFF_BASE_URL, 'https://api6.aoneroom.com');
+  assert.equal(selectRuntimeBffBaseUrl(runtime.configBaseUrl, 'production'), NATIVE_RUNTIME_BFF_BASE_URL);
+  assert.equal(selectRuntimeBffBaseUrl(runtime.configBaseUrl, 'test'), runtime.configBaseUrl);
 
   const providers = await get('/api/providers');
   const runtimeProvider = providers.body.providers.find((item) => item.id === 'authorized-upstream');
@@ -139,7 +146,7 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
   assert.equal(search.body.results[0].externalIds.tmdb, null);
   const searchCall = seen.find((item) => item.path.endsWith('/search/v2'));
   assert.equal(searchCall.method, 'POST');
-  assert.equal(searchCall.query.host, 'moviebox.ph');
+  assert.deepEqual(searchCall.query, {}, 'native search helper removes the host selector before dispatch');
   assert.deepEqual(searchCall.body, { keyword: 'Dynamic Title', page: 1, perPage: 10 });
   const clientInfo = JSON.parse(searchCall.headers['x-client-info']);
   assert.deepEqual(Object.keys(clientInfo), [

@@ -12,14 +12,14 @@ Mobile-first **OnStream-inspired catalog UI and provider-agnostic movie backend*
 - Provider-agnostic backend with a partial Aoneroom-compatible adapter, an optional TMDB provider, and server-side runtime-config handling. No private OnStream secrets are bundled.
 - `/api/bootstrap` fetches the documented `/v2/client-config` path in runtime-config mode and returns status metadata only; config values are kept server-side in memory.
 - Runtime mode enables only documented search/suggest/detail/season-info/play-info/resource/captions operations. Home/discover feeds remain local preview because their runtime contracts are incomplete.
-- Bounded request timeouts/retries and manual-provider base failover. Runtime-config mode uses the base returned by the config response; it does not implement OnStream's client-routing manager or native embedded fallback.
+- Bounded request timeouts/retries and manual-provider base failover. Runtime-config mode fetches config from the fresh-start Filmdoos fallback and routes ordinary BFF calls to API6 by default; it does not implement OnStream's full client-routing manager or embedded fallback.
 - Optional MoviesPro-native HS256 JWT authentication. This is not OnStream account authentication or client impersonation.
 
 ## Not included
 
 - No bundled private OnStream/MovieBox/Aoneroom gateway secrets, tokens, or certificates.
 - No third-party scraper/resolver code or Android `ResolverBridge` execution.
-- No claim of live Aoneroom catalog or playback availability. Direct probes of `/v2/client-config` on the built-in primary and four separately documented Aoneroom hosts returned HTTP 404; this does not establish native client failover. Details are in [`docs/RUNTIME_CONFIG_VERIFICATION.md`](docs/RUNTIME_CONFIG_VERIFICATION.md).
+- No claim of live Aoneroom catalog or playback availability. The fresh-start Filmdoos `/v2/client-config` request returned HTTP 200 (613-byte routing document); two source-matched signed searches to the separate API6 BFF base returned HTTP 403. Details and limits are in [`docs/RUNTIME_CONFIG_VERIFICATION.md`](docs/RUNTIME_CONFIG_VERIFICATION.md).
 
 ## Quick start
 
@@ -50,7 +50,7 @@ These tests use local loopback/mock upstreams. They check backend request mappin
 
 ## Documentation
 
-- [`docs/RUNTIME_CONFIG_VERIFICATION.md`](docs/RUNTIME_CONFIG_VERIFICATION.md) – source audit, prior authorized 404 result, mock-only test boundary, and corrected verification claim.
+- [`docs/RUNTIME_CONFIG_VERIFICATION.md`](docs/RUNTIME_CONFIG_VERIFICATION.md) – source audit, live config/search results, mock-only test boundary, and verification limits.
 - [`docs/ONSTREAM_BOOTSTRAP_NO_TMDB.md`](docs/ONSTREAM_BOOTSTRAP_NO_TMDB.md) – static OnStream config/bootstrap evidence compared with MoviesPro's actual implementation.
 - [`docs/ONSTREAM_CLIENT_STUDY.md`](docs/ONSTREAM_CLIENT_STUDY.md) – OnStream client study based on supplied reverse-engineering evidence.
 - [`docs/API_INVENTORY.md`](docs/API_INVENTORY.md) – extracted OnStream client API/source inventory.
