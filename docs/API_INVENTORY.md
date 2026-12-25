@@ -1,19 +1,20 @@
 # OnStream Client API Inventory (evidence-backed)
 
-> Extracted from `../onstream-rev/` (static RE, 2026-12-21). Status labels: **CONFIRMED** (code/artifact), **INFERRED** (code-shape/strong implication), **DISPROVEN**, **BLOCKED** (runtime not captured).
-> Source of truth: `../onstream-rev/reports/FINAL_RE_REPORT.md`, `METADATA_PLATFORM_FINDINGS.md`, `STREAMING_AND_SUBTITLE_FINDINGS.md`, `RESOLVER_PROVIDERS.md`, `CRYPTO_LAYERS.md`, `re_artifacts/jadx/snippets/dex_endpoint_evidence.txt`, `re_artifacts/meta/endpoint_strings.txt`, `re_artifacts/decoded/assets/resolvers/*`.
+> Extracted from `../onstream-rev-review/` (static RE, 2026-12-21). Status labels: **CONFIRMED** (code/artifact), **INFERRED** (code-shape/strong implication), **DISPROVEN**, **BLOCKED** (no successful runtime verification).
+> Source of truth: `../onstream-rev-review/reports/FINAL_RE_REPORT.md`, `METADATA_PLATFORM_FINDINGS.md`, `STREAMING_AND_SUBTITLE_FINDINGS.md`, `RESOLVER_PROVIDERS.md`, `CRYPTO_LAYERS.md`, `re_artifacts/jadx/snippets/dex_endpoint_evidence.txt`, `re_artifacts/meta/endpoint_strings.txt`, `re_artifacts/decoded/assets/resolvers/*`.
+> Previous authorized host-by-host GET probes of `/v2/client-config` returned HTTP 404 on the built-in primary and four separately documented Aoneroom hosts. This is not evidence that the native client retries those hosts during config retrieval.
 
 ## App identity
 - Package: `com.community.newroom` (OnStream v1.3.0, `os.3.0.15.5000.03`, minSdk 24 / targetSdk 35).
 - APK SHA-256: `7606d3b365b7f55adc6c8f399a5d9debb24e46668cd828211de4fe6aaa7adcba`.
 - Stack: Kotlin/Compose + OkHttp/Retrofit-style DTOs + AndroidX Media3 (ExoPlayer) + native `libmymoviebox.so` / `libmedia3ext.so` + 15 bundled JS resolvers in headless WebView.
 
-## Base hosts (CONFIRMED)
+## Documented base hosts (static evidence; config failover not established)
 
 | Host | Role | Evidence |
 |---|---|---|
-| `https://api6.aoneroom.com` | Primary catalog/API base (`AB.me.A`) | `AB_me.java:112`, `AB_He.java` |
-| `https://api4sg.aoneroom.com`, `https://api5.aoneroom.com`, `https://api4.aoneroom.com`, `https://api3.aoneroom.com` | Failover catalog bases | `AB_He.java:13` (`a` list) |
+| `https://api6.aoneroom.com` | Built-in primary base (`AB.me.A`); runtime request base is obtained through a routing service | `AB_me.java:112,3586-3619` |
+| `https://api4sg.aoneroom.com`, `https://api5.aoneroom.com`, `https://api4.aoneroom.com`, `https://api3.aoneroom.com` | Separately documented alternate catalog bases; the client-config callsite does not show iteration over them | `AB_He.java:13` (`a` list), `AB_me.java:1090-1105` |
 | `https://applet-api.aoneroom.com` | Novelhub/applet base (`AB.me.B`) | `AB_me.java:112` |
 | `https://api.filmdoos.com` (+ `test-api.filmdoos.com`) | Mirror/gated allowlist + replacement/feedback | `AB_gu.java`, `AB_me.java:116/3074/3697` |
 | `https://api.mbx1232026.com` (+ test) | Additional configured API base | `MovieBoxApplication.java:257,539`, `AB/fs,b00,hI` |
@@ -23,19 +24,21 @@
 | `https://pbcdn.aoneroom.com` | Artwork/image CDN | `appTab.json`, endpoint strings |
 | `https://resolver.local/` | Local WebView resolver origin | `AB_Ql2.java` |
 
+The native client builds `GET /v2/client-config` by appending that path to a normalized base returned by the routing service (`AB_me.java:1090-1105,3586-3619`). Static evidence does not establish the exact runtime host, request cadence, or config-path retry sequence. This request is distinct from signed `/wefeed-mobile-bff/*` calls.
+
 ## Auth / signing / headers (CONFIRMED — mechanism; secret values NOT reproduced)
 
 | Item | Value / mechanism | Evidence |
 |---|---|---|
-| Gateway signature (Java) | `x-tr-signature = <unix_ms>|2|HmacMD5hex(UPPER(METHOD) + "\n" + signedPath)` | `AB_me.java:1718-1781` (`Mac.getInstance("HmacMD5")`) |
+| Signed BFF request signature (Java) | `x-tr-signature = <unix_ms>|2|HmacMD5hex(UPPER(METHOD) + "\n" + signedPath)`; do not generalize this to client-config | `AB_me.java:1718-1781` (`Mac.getInstance("HmacMD5")`) |
 | Native signing | `libmymoviebox.so` exports `Java_com_community_newroom_MyMovieBox_nativeSign` (HMAC-SHA256 / sign_core observed) | `reports/CRYPTO_LAYERS.md` #2, native strings |
-| Required/common headers | `User-Agent: okhttp/4.12.0`, `X-Play-Mode`, `X-Family-Mode`, `X-Idle-Data`, `X-Client-Info`, `X-Client-Status` | `AB_me.java` header construction |
+| Observed common headers | `User-Agent: okhttp/4.12.0`, `X-Play-Mode`, `X-Family-Mode`, `X-Idle-Data`, `X-Client-Info`, `X-Client-Status` on signed BFF requests; not established for client-config | `AB_me.java` header construction |
 | Host selector | `host=moviebox.ph` (query/header param on subject-api calls) | `AB_t01.java`, `AB_IN.java`, `AB_rZ0.java` |
 | Bearer/token | Server-delivered runtime config may provide `authorization_token` / gateway secret / client info (`ResolverMovieBoxRuntimeConfigurationDto`) | `CRYPTO_LAYERS.md` #4, resolver DTO strings |
-| Client-config delivery | `GET /v2/client-config` | `AB_me.java:1103` |
+| Client-config path | `GET /v2/client-config`, appended to the routing service's normalized base; the last authorized probe returned 404 | `AB_me.java:1090-1105,3586-3619` |
 | Analytics token | `POST https://analytics.filmdoos.com/v1/tokens/issue`, batch `POST /v1/events/batch` | endpoint strings |
 
-**Security note:** the real MovieBox gateway secret and native signing material exist in the original client binaries/artifacts but are **not bundled** in MoviesPro. The MoviesPro backend implements the same signing *mechanism* behind config (`UPSTREAM_SIGNING_ALGORITHM/SECRET/HEADER/FORMAT`) so an authorized operator can wire it.
+**Security note:** the real MovieBox gateway secret and native signing material exist in the original client binaries/artifacts but are **not bundled** in MoviesPro. The MoviesPro backend exposes configurable signing parameters (`UPSTREAM_SIGNING_ALGORITHM/SECRET/HEADER/FORMAT`) for an authorized operator. These local adapter settings are not evidence of a live Aoneroom response or successful signing against the service.
 
 ## Catalog / metadata / discovery / recommendation endpoints (CONFIRMED)
 
@@ -120,6 +123,6 @@ Resolver I/O contract (CONFIRMED): `resolve` / `listServers` / `prepare_session`
 
 ## Gaps / blocked
 
-- **Runtime capture blocked** (no adb/device/emulator/outbound capture in sandbox): exact live request/response bodies, dynamic token issuance, and runtime failover order are not captured. See `../onstream-rev/reports/RUNTIME_CAPTURE_GUIDE.md`.
+- No successful runtime-config payload or downstream live flow was captured. The last authorized config-path probe returned 404 on five documented hosts; exact host selection, dynamic token issuance, and runtime failover order remain unverified. See `../onstream-rev-review/reports/RUNTIME_CAPTURE_GUIDE.md` for the static/runtime evidence boundary.
 - Some resolver internals depend on remote JS/WASM/assets (pinned) or obfuscated host behavior; documented from bundled code only.
 - MoviesPro does **not** reproduce proprietary secrets/certificates; authorized operators must supply credentials.

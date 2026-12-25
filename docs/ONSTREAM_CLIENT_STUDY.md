@@ -1,10 +1,12 @@
 # OnStream client study (from RE evidence)
 
-> Source: `/home/nexuss0781/Desktop/Nex/onstream-rev/reports/*` and `re_artifacts/*` (evidence-first, static RE). Runtime capture was blocked; see onstream report.
+> Source: `../onstream-rev-review/reports/*` and `../onstream-rev-review/re_artifacts/*` (evidence-first, static RE). No successful live config payload or downstream flow was verified.
+
+> Runtime-config evidence: the native client appends `GET /v2/client-config` to a normalized base returned by a routing service; `api6.aoneroom.com` is the built-in primary. Four additional Aoneroom hosts are documented separately, but the config callsite does not show a retry loop over them. Previous authorized direct probes of all five candidate URLs returned HTTP 404; this is not a captured native failover sequence. Exact runtime host selection and request cadence remain unverified.
 
 ## 1) High-level architecture
 - Android app `com.community.newroom` (OnStream v1.3.0, minSdk 24 / targetSdk 35).
-- **Catalog/metadata**: OneRoom/Aoneroom `wefeed-mobile-bff` HTTP API (primary `https://api6.aoneroom.com`, failovers api4sg/api5/api4/api3). Novelhub on `applet-api.aoneroom.com`. Filmdoos/MBX mirrors configured (`api.filmdoos.com`, `api.mbx1232026.com`). Analytics on `analytics.filmdoos.com`.
+- **Catalog/metadata**: OneRoom/Aoneroom `wefeed-mobile-bff` HTTP API, with `api6.aoneroom.com` as built-in primary and api4sg/api5/api4/api3 documented as alternate bases; use of those alternates for client-config retry is not established. Novelhub on `applet-api.aoneroom.com`. Filmdoos/MBX mirrors configured (`api.filmdoos.com`, `api.mbx1232026.com`). Analytics on `analytics.filmdoos.com`.
 - **Playback**: AndroidX Media3/ExoPlayer (HLS `.m3u8`, DASH `.mpd`, MP4, RTMP/RTSP; FFmpeg ext decoders).
 - **Two stream planes**:
   1. MovieBox-primary: signed Aoneroom `play-info[/v2]` + `subject-api/resource` -> streams on `sacdn.hakunaymatata.com` (authorized) / `macdn.aoneroom.com` (placeholder). Manifests like `index_web.mpd` / `local.m3u8`.
@@ -45,10 +47,10 @@ All under `/wefeed-mobile-bff/` (CONFIRMED from decompiled `AB.me`, `AB.t01`, `A
 - Input identity: `new_ref {type: movie|tv|anime, tmdb}` (preferred) or legacy `ref`.
 - Output: streams (url, type hls/dash/mp4, quality, headers) + optional subtitles + drm fields.
 
-## 6) What MoviesPro implements (backend only)
-- A config-driven **Aoneroom-compatible** upstream provider so MoviesPro can run **without TMDB**, mirroring OnStream's own bootstrap (`/api/bootstrap` → tabs + `/v2/client-config`, `bottom-tab`, `tab-operating`, `manifest`) and signed `wefeed-mobile-bff` catalog/play-info/resource/caption calls when authorized credentials are supplied.
-- An optional TMDB metadata provider (official API) as an alternate catalog source when an operator prefers it.
-- A unified stream-selection/ranking layer (prefer HLS, higher resolution, healthy CDN), subtitle normalization/conversion, Range proxy and download jobs.
-- No UI (design is handled separately). No bundled gateway secrets or scraper/resolver execution.
+## 6) What MoviesPro implements
+- A partial, config-driven **Aoneroom-compatible** adapter. Runtime `/api/bootstrap` requests only `/v2/client-config`; it does not reproduce OnStream's routing manager, embedded fallback, manifest/kill-switch flow, or tab/session bootstrap.
+- Runtime-config mode maps supported search, suggest, detail, season-info, play-info v1, resource, and caption operations. The matching live service behavior has not been verified; the last authorized config request returned 404 on the primary and four documented Aoneroom fallback hosts.
+- An optional TMDB metadata provider, plus stream-selection/ranking, subtitle normalization/conversion, Range proxy, and download code paths.
+- A responsive preview UI is present under `client/`; local feeds remain preview data. No bundled gateway secrets or resolver-script execution.
 
-See `docs/ONSTREAM_BOOTSTRAP_NO_TMDB.md` for the exact cold-start chain and evidence.
+See `docs/ONSTREAM_BOOTSTRAP_NO_TMDB.md` for the static source comparison and `docs/RUNTIME_CONFIG_VERIFICATION.md` for live-check and test boundaries.

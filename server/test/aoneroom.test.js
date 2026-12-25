@@ -26,7 +26,7 @@ process.env.UPSTREAM_PATH_CAPTIONS = '/wefeed-mobile-bff/subject-api/get-stream-
 
 const listen = (server) => new Promise((r) => server.listen(0, '127.0.0.1', () => r(server.address().port)));
 
-test('no-TMDB OnStream-style bootstrap + signed POST catalog', async (t) => {
+test('local mock verifies no-TMDB bootstrap and signed POST catalog mapping', async (t) => {
   const seen = [];
   const mock = http.createServer((req, res) => {
     let raw = '';

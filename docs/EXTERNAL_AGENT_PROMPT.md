@@ -1,6 +1,6 @@
 # External Agent Handoff Prompt (MoviesPro) — Complete OnStream Coverage
 
-Copy/paste the entire prompt below to the external agent. Everything about the backend contract and OnStream client research is self-contained here; the repo docs and `../onstream-rev/` are the evidence base for verification.
+Copy/paste the entire prompt below to the external agent. The repo docs and `../onstream-rev-review/` contain the implementation and source evidence; distinguish local mock tests from live upstream verification.
 
 ---
 
@@ -8,9 +8,9 @@ Copy/paste the entire prompt below to the external agent. Everything about the b
 
 You are working in `/home/nexuss0781/Desktop/Nex/MoviesPro`.
 
-**Role & scope:** The MoviesPro backend API, provider wiring, end-to-end OnStream reverse-engineering docs, and tests are **already implemented and passing**. Your job is to build the **MoviesPro UI + client integration** on top of the existing REST contract, plus small documented backend fixes only if wiring requires them. **Do not redesign the backend contract.** Do not bundle any proprietary secrets, tokens, or scraper/resolver scripts.
+**Role & scope:** The MoviesPro backend API, provider wiring, UI, docs, and tests are implemented; the automated tests use local loopback/mock upstreams. Direct probes of the documented `/v2/client-config` path on the built-in primary and four separately documented Aoneroom hosts each returned HTTP 404; this does not establish a native client retry sequence, and live backend end-to-end behavior is **not verified**. Your job is to continue the requested UI/client integration and correct documented gaps without overstating live results. **Do not redesign the backend contract.** Do not bundle any proprietary secrets, tokens, or scraper/resolver scripts.
 
-The user's product goal: a MoviesPro app that behaves like OnStream for the user (auto bootstrapped catalog, discover/search/detail/trending/recommendations, multi-quality playback, subtitles, downloads) **without ever asking the user to configure TMDB**, because OnStream itself does not use TMDB for catalog or playback.
+The user's product goal: a MoviesPro app that approaches the OnStream user experience without asking end users to configure TMDB. This is the product goal, not a claim that the current adapter already provides all feeds, playback, or live service availability.
 
 ---
 
@@ -18,7 +18,7 @@ The user's product goal: a MoviesPro app that behaves like OnStream for the user
 
 Inside `MoviesPro`:
 1. `README.md`
-2. `docs/ONSTREAM_BOOTSTRAP_NO_TMDB.md` — **critical**: why OnStream needs no TMDB config + exact cold-start chain
+2. `docs/ONSTREAM_BOOTSTRAP_NO_TMDB.md` — static OnStream runtime-config evidence and the current MoviesPro comparison
 3. `docs/BACKEND_WIRING.md` — backend contract, config, flows, known gaps
 4. `docs/API_INVENTORY.md` — evidence-backed OnStream endpoint inventory, hosts, headers, DTOs, resolver roster
 5. `docs/ONSTREAM_CLIENT_STUDY.md` — architecture study
@@ -26,7 +26,7 @@ Inside `MoviesPro`:
 7. `server/.env.example`, `server/src/api/routes.js`, `server/src/config.js`, `server/src/providers/upstream.js`
 8. Tests: `server/test/smoke.test.js`, `server/test/aoneroom.test.js`
 
-Read-only RE evidence (do not modify): `../onstream-rev/reports/FINAL_RE_REPORT.md`, `METADATA_PLATFORM_FINDINGS.md`, `STREAMING_AND_SUBTITLE_FINDINGS.md`, `RESOLVER_PROVIDERS.md`, `CRYPTO_LAYERS.md`, `SECURITY_RATING.md`, `RUNTIME_CAPTURE_GUIDE.md`, `VERIFICATION_CHECKLIST.md`, `EVIDENCE_INDEX.md`, and `../onstream-rev/re_artifacts/jadx/snippets/dex_endpoint_evidence.txt`.
+Read-only RE evidence (do not modify): `../onstream-rev-review/reports/FINAL_RE_REPORT.md`, `METADATA_PLATFORM_FINDINGS.md`, `STREAMING_AND_SUBTITLE_FINDINGS.md`, `RESOLVER_PROVIDERS.md`, `CRYPTO_LAYERS.md`, `SECURITY_RATING.md`, `RUNTIME_CAPTURE_GUIDE.md`, `VERIFICATION_CHECKLIST.md`, `EVIDENCE_INDEX.md`, and `../onstream-rev-review/re_artifacts/jadx/snippets/dex_endpoint_evidence.txt`.
 
 **Evidence labels** used throughout RE docs: `CONFIRMED` (file/binary evidence), `INFERRED` (strong circumstantial), `DISPROVEN`, `BLOCKED` (runtime capture unavailable). Never present an `INFERRED`/`BLOCKED` claim as a verified live behavior.
 
@@ -36,21 +36,21 @@ Read-only RE evidence (do not modify): `../onstream-rev/reports/FINAL_RE_REPORT.
 
 ### 2.1 Target identity & status
 - App: `OnStream v1.3.0 Dec 2026`, package `com.community.newroom`, versionName `os.3.0.15.5000.03`, versionCode `50050003`, minSdk 24 / targetSdk 35, 26 permissions.
-- APK SHA-256: `7606d3b365b7f55adc6c8f399a5d9debb24e46668cd828211de4fe6aaa7adcba` (verified in `../onstream-rev/re_artifacts/meta/apk.sha256`).
-- Analysis is **static RE only**. Runtime capture is `BLOCKED` (no `adb`/device/emulator/frida; outbound network restricted to github/npm/pypi). No live request/response bodies, token issuance, or dynamic failover order were captured — see `RUNTIME_CAPTURE_GUIDE.md` for the ready-to-run Frida/mitmproxy procedure. Do not fabricate runtime data.
+- APK SHA-256: `7606d3b365b7f55adc6c8f399a5d9debb24e46668cd828211de4fe6aaa7adcba` (verified in `../onstream-rev-review/re_artifacts/meta/apk.sha256`).
+- Source analysis is static. Previous authorized direct probes of `/v2/client-config` at the built-in primary and four separately documented hosts each returned HTTP 404; this was not a captured native failover sequence. No successful config payload, runtime traffic capture, token issuance, or live downstream flow was verified; exact host selection and failover order remain unknown. Do not retry private endpoints without fresh authorization or fabricate runtime data.
 - Security rating from RE: **4/10 (weak)** — hardcoded shared gateway secret in DEX + resolver JS, additional provider keys in scripts, exported `PlaybackHandoffService`, WebView JS bridge, no app-level cert pinning (INFERRED). Offsets: SHA-256 script/WASM pinning, kill-switch, log/URL redaction, targetSdk 35.
 
-### 2.2 No-TMDB cold-start bootstrap (CONFIRMED)
-OnStream **never calls `api.themoviedb.org` from its compiled code** (DEX string scan for `themoviedb` is empty) and never asks the user for a TMDB API key. Catalog, search, details, photos, recommendations, playback metadata, and subtitles all come from the **OneRoom/Aoneroom `wefeed-mobile-bff`** platform.
+### 2.2 Runtime-config and no-TMDB source evidence (static; not a verified cold-start sequence)
+Static analysis found no app-side TMDB catalog API call in the inspected native-client code. It identifies Aoneroom `wefeed-mobile-bff` callsites for catalog and playback, but this does not establish that every feature or endpoint is live, or that all requests happen on every cold start.
 
-| Step | Client action | Evidence (`../onstream-rev/`) |
+| Step | Client action | Evidence (`../onstream-rev-review/`) |
 |---|---|---|
 | 1 | Bundled `assets/appTab.json` → `movie_catalog_cache` offline fallback: `bottomTabs` (`HOME`, `NOVEL`, `Fight Zone`, `DOWNLOADS`, `ME`) + 16 `subTabs` with `tabId`/`tabCode` (Trending=1, Movie=2, TV=5, Anime=8, ShortTV=13, Kids=23, Football=33, …) and `pbcdn.aoneroom.com` icons | `MovieBoxApplication.java:789`, `re_artifacts/decoded/assets/appTab.json` |
-| 2 | `GET https://api6.aoneroom.com/v2/client-config` (unsigned control plane) → `ResolverMovieBoxRuntimeConfigurationDto{base_url, gateway_secret, client_information, user_agent="okhttp/4.12.0", authorization_token}` | `AB_me.java:1103,327`, `AB_aM.java:521-541`, `AB_zF1.java`, `AB_xF1.java` |
-| 3 | Fallback to embedded `https://api6.aoneroom.com` + embedded gateway secret in `AB.me`/`AB.aM` (values **redacted** in all reports; never copy from baseline `decoded/`) | `AB_me.java:112,120-125`, `AB_aM.java:524-527` |
-| 4 | `GET /v2/resolvers/manifest?channel=stable` with `If-None-Match` + `/v2/resolvers/killswitch` → SHA-256-pinned scripts/WASM, rollout buckets, bridge API min/max, bundled `assets/resolvers/manifest.json` fallback | `AB_me.java:1406,1289`, `AB_Rd.java`, `AB_iF1.java`, `AB_Ce0.java`, `MovieBoxApplication.java:663` |
-| 5 | `GET /wefeed-mobile-bff/subject-api/bottom-tab?host=moviebox.ph` + `GET /wefeed-mobile-bff/tab-operating` (session/tab bootstrap) | `AB_t01.java:1552,3783`, `AB_gu.java:79,86`, `moviebox.js:17-18` |
-| 6 | All `/wefeed-mobile-bff/*` requests signed: `x-tr-signature = <unix_ms>|2|HmacMD5hex(UPPER(METHOD)+"\n"+signedPath)`; headers `User-Agent: okhttp/4.12.0`, `X-Play-Mode`, `X-Family-Mode`, `X-Idle-Data`, `X-Client-Info`, `X-Client-Status`, `host=moviebox.ph` | `AB_me.java:1718-1781`, `AB_me.java:58-60`, `AB_t01.java` |
+| 2 | Builds `GET /v2/client-config` by appending the path to a normalized base returned by a routing service. `api6.aoneroom.com` is the built-in primary; the callsite does not show a config-host fallback loop. DTO fields include `base_url`, `gateway_secret`, `client_information`, `user_agent`, and optional `authorization_token`. | `AB_me.java:1090-1105,3586-3619`, `AB_xF1.java:14-20`, `MovieBoxApplication.java:495-503,625-656` |
+| 3 | Native source includes a built-in fallback configuration, but its credential values are redacted and must never be copied or used in MoviesPro. | `AB_me.java:112,120-125`, `AB_aM.java:524-527` |
+| 4 | Resolver manifest and kill-switch operations are separate from client-config. Static source shows them, but does not prove that every request occurs on each cold start. | `AB_me.java:1406,1289`, `AB_Rd.java`, `AB_iF1.java`, `AB_Ce0.java`, `MovieBoxApplication.java:663` |
+| 5 | Bottom-tab and tab-operating callsites exist as separate API operations; invocation timing depends on the app/resolver path and is not established as a universal bootstrap sequence. | `AB_t01.java:1552,3783`, `AB_gu.java:79,86`, `moviebox.js:17-18` |
+| 6 | The signed BFF request builder constructs `x-tr-signature` and common client headers for its signed request path. Do not generalize this to the separate client-config call. | `AB_me.java:1718-1781`, `AB_me.java:58-60`, `AB_t01.java` |
 | 7 | Native alternate signing path: `libmymoviebox.so` JNI `MyMovieBox.nativeSign(method,path,query,bodySha256,timestamp)` → `sign_core` / `hmac_sha256`; Java caller `AB.Fp1.b` | `CRYPTO_LAYERS.md` #2, `AB_Fp1.java`, `native_symbols_mymoviebox_arm64.txt` |
 
 **Where TMDB actually appears:** only as a shared identity key inside third-party resolver scripts (`new_ref = {type: movie|tv|anime, tmdb: <id>}` for `cinejoy, bingr, flixer, 67movies, movy, cinecat`; anime → `bingr`). `cinecat.js:202` calls `api.themoviedb.org/3` with an embedded read key; `67movies.js:2752` uses a TMDB-compatible mirror `db.speedracelight.com/3`. The **moviebox / moviebox_shorttv primary stream plane uses Aoneroom `subjectId` matching `^7\d{9}$` (`AB.me.P/Q`), not TMDB ids.** How the app derives a `tmdb` id for third-party resolvers from Aoneroom data is `INFERRED/BLOCKED` and is not needed for catalog or MovieBox-primary playback.
@@ -198,7 +198,7 @@ Errors: `{ "error": { "code", "message", "details?" } }`.
 
 ### 4.1 Run & confirm backend (both profiles)
 1. `cd server && cp .env.example .env && npm install`.
-2. `npm test` — **both** `server/test/smoke.test.js` and `server/test/aoneroom.test.js` must pass (2/2). The latter verifies `TMDB_ENABLED=false` bootstrap + secret redaction + signed POST search (`<ts>|2|<32-hex HmacMD5>`, `host=moviebox.ph`), detail, ranked streams, captions.
+2. `npm test` — latest suite is **3/3 local tests**. Inspect the current assertions; mock-test passes do not verify a private upstream response or prove live catalog/playback behavior.
 3. `npm run dev`; verify `/api/health`, `/api/config` (`tmdbConfigured:false`, `bootstrapAvailable:true`), `/api/providers`, `/api/bootstrap`.
 4. Confirm graceful `503`/`providerNotConfigured` states when `UPSTREAM_*` credentials are absent — never crash or show a blank screen.
 
@@ -220,19 +220,19 @@ Allowed with tests and doc updates: extra normalized passthroughs for RE-confirm
 ---
 
 ## 5. Hard constraints (non-negotiable red lines)
-1. **No proprietary secrets:** never extract, embed, commit, or display the OnStream/MovieBox/Aoneroom gateway secret, `VERSION_ONE_GATEWAY_SECRET`, provider AES/HMAC/TMDB keys, runtime `authorization_token`, or device/session credentials. Keep `/api/bootstrap` redaction intact. `../onstream-rev/re_artifacts/decoded/` is byte-exact integrity evidence — do not modify it or copy secret values from it.
+1. **No proprietary secrets:** never extract, embed, commit, or display the OnStream/MovieBox/Aoneroom gateway secret, `VERSION_ONE_GATEWAY_SECRET`, provider AES/HMAC/TMDB keys, runtime `authorization_token`, or device/session credentials. Keep `/api/bootstrap` redaction intact. `../onstream-rev-review/re_artifacts/decoded/` is byte-exact integrity evidence — do not modify it or copy secret values from it.
 2. **No client impersonation or scraper/anti-bot execution:** do not bundle or run the 15 OnStream resolver JS/WASM scripts, do not reproduce provider anti-bot/WASM/crypto bypasses, do not implement DRM circumvention or paywall/ToS bypass. The generic upstream adapter is only for APIs the operator is legally authorized to use.
 3. **Keep security guardrails:** host allowlists on proxy/download, GET/HEAD-only media proxy, secret-free logs, no leaked signed URLs/tokens in UI state or telemetry.
-4. **Evidence honesty:** label claims `CONFIRMED`/`INFERRED`/`BLOCKED`; never claim a live OnStream endpoint works unless configured and verified at runtime. Runtime capture is blocked in this workspace; don't fabricate DTOs or capture files.
-5. **Scope:** do not edit `../onstream-rev/`; backend contract changes must be documented in `openapi.json` + `docs/BACKEND_WIRING.md` and covered by tests.
+4. **Evidence honesty:** label claims `CONFIRMED`/`INFERRED`/`BLOCKED`; never claim a live endpoint works unless verified at runtime. The last authorized config attempt returned 404 on five documented hosts; do not retry private endpoints without fresh authorization. Do not fabricate DTOs or capture files.
+5. **Scope:** do not edit `../onstream-rev-review/`; backend contract changes must be documented in `openapi.json` + `docs/BACKEND_WIRING.md` and covered by tests.
 
 ---
 
 ## 6. Acceptance criteria (verify before finishing)
-- `cd server && npm test` → **2/2 pass** (no regressions).
-- `TMDB_ENABLED=false` + authorized `UPSTREAM_*` boots cleanly: `/api/bootstrap` returns tabs + non-secret flags, `/api/catalog/*` renders real catalog data, `/api/streams/resolve` returns ranked candidates, `/api/subtitles` returns tracks, `/api/media/proxy` serves `206` for allowlisted hosts, `/api/subtitles/convert` returns `text/vtt`, `/api/downloads/:id/file` serves `206`.
-- With `UPSTREAM_*` unset, every screen shows a clear "provider not configured" state; with `AUTH_SECRET` set, token/Bearer flow works end-to-end.
-- If the optional TMDB profile is used, discover/search/detail also render real data (explicitly optional — never required).
+- `cd server && npm test` → **3/3 local mock tests pass**; this is not live endpoint verification.
+- Do not use private upstreams in automated tests. If fresh authorization and a functioning config endpoint are provided, report each live operation separately; only claim live end-to-end success after the configured search/detail/playback flow returns real results.
+- With runtime config unavailable, the UI should clearly show local preview state. Any MoviePro-native token/Bearer test is a separate local behavior check, not proof of upstream access.
+- The optional TMDB profile is separate; do not present it as evidence that Aoneroom integration works.
 - No secrets in source, `.env.example`, docs, UI bundles, or logs; `git status` clean of generated/env files.
 - Docs updated for run/build/deploy steps (`README.md`, `docs/BACKEND_WIRING.md`, and any new UI README).
 

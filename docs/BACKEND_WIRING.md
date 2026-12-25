@@ -1,6 +1,8 @@
-# MoviesPro Backend Wiring (end-to-end)
+# MoviesPro Backend Wiring and Verification Boundaries
 
-This guide covers the Express API and its connected vanilla-JavaScript preview UI. Runtime credentials are fetched by the server and are never returned to browser code.
+This guide describes the Express API and its connected vanilla-JavaScript preview UI. It documents implementation wiring, not proof that a private upstream is currently available. Runtime credentials are fetched by the server and are never returned to browser code.
+
+The latest authorized runtime-config attempt returned HTTP 404 on the primary and four documented Aoneroom fallback hosts. Local tests use loopback mocks; live backend end-to-end behavior is not verified. See `docs/RUNTIME_CONFIG_VERIFICATION.md` for the evidence and corrected claim.
 
 ## 1) Runtime shape
 
@@ -21,7 +23,7 @@ Source layout:
 - `server/src/config.js` – env config (no secrets defaulted)
 - `server/src/api/routes.js` – REST routes (the contract)
 - `server/src/providers/tmdb.js` – TMDB metadata (real, official API)
-- `server/src/providers/upstream.js` – generic authorized upstream adapter (real HTTP, config-driven)
+- `server/src/providers/upstream.js` – partial authorized-upstream adapter (HTTP integration code; live service not verified)
 - `server/src/engine/streams.js` – resolve + rank + health
 - `server/src/engine/ranker.js` – deterministic ranking
 - `server/src/engine/subtitles.js` – SRT->VTT / allowlisted caption fetch
@@ -90,15 +92,15 @@ Authorized upstream (catalog+playback, config-driven):
 - `UPSTREAM_RUNTIME_CONFIG_ENABLED=true` is the default. With `UPSTREAM_ENABLED=false` and no manual base URL, the first `/api/bootstrap` request fetches `GET https://api6.aoneroom.com/v2/client-config`. `UPSTREAM_RUNTIME_CONFIG_URL` may override that endpoint only with an approved HTTPS Aoneroom host and the `/v2/client-config` path.
 - The response may include `base_url`, `gateway_secret`, `client_information`, `user_agent`, and optional `authorization_token`. Normalized values stay in server memory (success cache: 5 minutes; failed-attempt backoff: 30 seconds). `/api/bootstrap` and `/api/providers` expose only readiness and boolean metadata, never those values.
 - Bootstrap does not fetch bottom-tab, tab-operating, resolver manifest, or playback data. These are not inferred from the config response. User actions can invoke only the documented runtime operations: search, suggest, detail, season-info, play-info, resource, and stream captions.
-- Runtime mode deliberately does not enable discover/list, trending, or recommendations because their request contracts are incomplete in the reviewed source. The UI labels home/discover content as local preview; live search/details appear only after config is available. Playback is attempted only for live catalog results and only native HLS or MP4 can play in this browser preview.
+- Runtime mode deliberately does not enable discover/list, trending, or recommendations because their request contracts are incomplete in the reviewed source. The UI labels home/discover content as local preview. A loaded config only enables supported live-request attempts; it is not an upstream health check. Playback is attempted only for live catalog results, and only native HLS or MP4 can play in this browser preview.
 - Do not copy APK credentials into environment variables or the repository. Disable runtime mode with `UPSTREAM_RUNTIME_CONFIG_ENABLED=false` to use only an operator-configured provider.
 
 ### No-TMDB (OnStream-style) profile
 OnStream does **not** use TMDB for its catalog/playback (see `docs/ONSTREAM_BOOTSTRAP_NO_TMDB.md`). To mirror that:
 1. Set `TMDB_ENABLED=false` (no TMDB key needed).
-2. For dynamic mode, leave `UPSTREAM_ENABLED=false` and keep the default `UPSTREAM_RUNTIME_CONFIG_ENABLED=true`; no user-entered API variables are needed. The page calls `/api/bootstrap`, then live search/detail/playback endpoints only when used.
+2. For dynamic mode, leave `UPSTREAM_ENABLED=false` and keep the default `UPSTREAM_RUNTIME_CONFIG_ENABLED=true`; no user-entered API variables are needed. The page calls `/api/bootstrap`, then can attempt supported search/detail/playback requests when used. A successful config fetch would not by itself verify those later requests.
 3. For a separately authorized manual provider, set `UPSTREAM_ENABLED=true` and configure its approved base URL and credentials; set runtime mode false if you do not want the runtime config fetch. Keep the documented path templates and methods from `.env.example`.
-4. The local tests use loopback mocks; they do not call private upstream APIs.
+4. The local tests use loopback mocks; they do not call private upstream APIs or prove live end-to-end operation.
 
 ## 4) How OnStream concepts map to this backend
 
@@ -114,10 +116,10 @@ OnStream does **not** use TMDB for its catalog/playback (see `docs/ONSTREAM_BOOT
 | CDN media (`sacdn.hakunaymatata.com` manifests) | Served to the player via `/api/media/proxy` (Range passthrough) with host allowlist |
 | Downloads | `/api/downloads` job + `/api/downloads/:id/file` Range transfer (allowlisted) |
 
-## 5) Stream resolution flow (implemented)
+## 5) Stream resolution flow (local code path; live service not verified)
 
 1. Client calls `GET /api/streams/resolve?id=...&season=&episode=&quality=1080p&purpose=playback`.
-2. Engine selects configured playback provider (generic upstream). Requires `UPSTREAM_PATH_PLAY_INFO` and/or `UPSTREAM_PATH_RESOURCE`.
+2. Engine selects the configured playback provider (generic upstream). This code path requires `UPSTREAM_PATH_PLAY_INFO` and/or `UPSTREAM_PATH_RESOURCE`; it has not been verified against a live Aoneroom response.
 3. Provider fetches upstream (signed/authorized per config), normalizes to stream candidates `{url,type,quality,headers,subtitles,drm}`.
 4. Ranker scores: format (hls>dash>mp4) + quality match + subtitle availability + provider health; dedupes by url+quality.
 5. Response returns `best` + ranked `streams[]`; each carries `proxyUrl` when proxy enabled.
@@ -138,7 +140,7 @@ OnStream does **not** use TMDB for its catalog/playback (see `docs/ONSTREAM_BOOT
 ## 8) Performance notes
 
 - LRU-less TTL Map cache + single-flight dedupe collapses stampedes (`utils/cache.js`).
-- Upstream fetch: per-request timeout + bounded retry (4xx fail-fast) + base-URL failover (`utils/http.js`).
+- Upstream fetch: per-request timeout + bounded retry (4xx fail-fast) + base-URL failover for configured multi-base providers (`utils/http.js`). Default runtime-config mode uses the returned base URL as a single base; it does not reproduce the native routing manager or claim client-config failover.
 - Media proxy streams bytes (no full buffering) and passes Range/206 for seeking & parallel download.
 - Stream ranking is pure and deterministic (`engine/ranker.js`).
 
@@ -154,6 +156,7 @@ OnStream does **not** use TMDB for its catalog/playback (see `docs/ONSTREAM_BOOT
 - No persistence (download jobs are in-memory; cache is in-memory).
 - No TMDB->upstream identity mapping beyond passing `id/season/episode`.
 - Runtime mode has no live home/discover/trending/recommendations feed; those remain local preview content.
+- The latest authorized config request returned HTTP 404 on the primary and four documented Aoneroom fallback hosts; live search/detail/playback are consequently unverified. See `docs/RUNTIME_CONFIG_VERIFICATION.md`.
 - The browser preview does not implement a full account-token flow; when `AUTH_SECRET` is configured, protected playback routes require a separately integrated bearer token.
 - No resolver-script execution sandbox (by design; needs legal/authorization review).
 - No rate limiting / CORS origin pinning / production TLS termination config.
