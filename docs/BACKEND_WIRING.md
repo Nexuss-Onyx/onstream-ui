@@ -1,14 +1,15 @@
 # MoviesPro Backend Wiring (end-to-end)
 
-This document is the implementation handoff for the backend. **UI is out of scope.**
+This guide covers the Express API and its connected vanilla-JavaScript preview UI. Runtime credentials are fetched by the server and are never returned to browser code.
 
 ## 1) Runtime shape
 
 ```
 client (your UI / external agent)
    -> MoviesPro REST API (Express, /api/*)
+        -> runtime-config client (GET /v2/client-config; server memory only)
         -> cache (TTL + single-flight)
-        -> provider: authorized-upstream (Aoneroom-compatible, no-TMDB: bootstrap + catalog + play-info/resource/captions)
+        -> provider: authorized-upstream (documented Aoneroom search/detail/playback operations)
         -> provider: tmdb            (optional alternate metadata: discover/search/detail/recs/genres/images)
         -> engine: ranker            (prefer HLS, target quality, provider health)
         -> engine: subtitles         (SRT->VTT, allowlisted fetch)
@@ -40,12 +41,12 @@ All responses JSON unless noted. Errors: `{ "error": { "code", "message", "detai
 | POST | `/api/auth/token` | no (requires `AUTH_SECRET` configured) | issue MoviesPro JWT |
 | GET | `/api/auth/verify` | bearer | verify JWT |
 | GET | `/api/providers` | no | provider inventory + health + allowlists |
-| GET | `/api/bootstrap` | no | OnStream-style startup: tabs + client-config/bottom-tab/tab-operating/manifest (secrets redacted) |
-| GET | `/api/catalog/trending` | no | trending (`mediaType`, `timeWindow`, `provider`, `page`) |
-| GET | `/api/catalog/discover` | no | discover/filter (`mediaType,sortBy,genreId,year,withRating,page`) |
+| GET | `/api/bootstrap` | no | Startup: local tabs + runtime-config status; dynamic mode fetches only `/v2/client-config` (credentials redacted) |
+| GET | `/api/catalog/trending` | no | trending (`mediaType`, `timeWindow`, `provider`, `page`); unsupported in runtime-config mode |
+| GET | `/api/catalog/discover` | no | discover/filter (`mediaType,sortBy,genreId,year,withRating,page`); unsupported in runtime-config mode |
 | GET | `/api/catalog/search` | no | search (`query` required, `mediaType,page`) |
-| GET | `/api/catalog/detail/:id` | no | detail (+videos/images/credits/recommendations/similar) |
-| GET | `/api/catalog/recommendations/:id` | no | recommendations |
+| GET | `/api/catalog/detail/:id` | no | title detail; richer sections depend on the selected provider |
+| GET | `/api/catalog/recommendations/:id` | no | recommendations; unsupported in runtime-config mode |
 | GET | `/api/catalog/suggest` | no | upstream search suggest (`keyword`, `limit`) |
 | GET | `/api/catalog/season-info/:id` | no | upstream season info |
 | GET | `/api/catalog/genres` | no | genre list |
@@ -84,25 +85,32 @@ Authorized upstream (catalog+playback, config-driven):
 - path templates (placeholders `{id} {query} {page} {season} {episode} {streamId} {resourceId} {resolution}`):
   `UPSTREAM_PATH_DISCOVER|TRENDING|SEARCH|SUGGEST|DETAIL|SEASON_INFO|RECOMMENDATIONS|PLAY_INFO|RESOURCE|CAPTIONS` (pre-filled with OnStream-compatible Aoneroom paths in `.env.example`)
 
+### Runtime-config mode (default)
+
+- `UPSTREAM_RUNTIME_CONFIG_ENABLED=true` is the default. With `UPSTREAM_ENABLED=false` and no manual base URL, the first `/api/bootstrap` request fetches `GET https://api6.aoneroom.com/v2/client-config`. `UPSTREAM_RUNTIME_CONFIG_URL` may override that endpoint only with an approved HTTPS Aoneroom host and the `/v2/client-config` path.
+- The response may include `base_url`, `gateway_secret`, `client_information`, `user_agent`, and optional `authorization_token`. Normalized values stay in server memory (success cache: 5 minutes; failed-attempt backoff: 30 seconds). `/api/bootstrap` and `/api/providers` expose only readiness and boolean metadata, never those values.
+- Bootstrap does not fetch bottom-tab, tab-operating, resolver manifest, or playback data. These are not inferred from the config response. User actions can invoke only the documented runtime operations: search, suggest, detail, season-info, play-info, resource, and stream captions.
+- Runtime mode deliberately does not enable discover/list, trending, or recommendations because their request contracts are incomplete in the reviewed source. The UI labels home/discover content as local preview; live search/details appear only after config is available. Playback is attempted only for live catalog results and only native HLS or MP4 can play in this browser preview.
+- Do not copy APK credentials into environment variables or the repository. Disable runtime mode with `UPSTREAM_RUNTIME_CONFIG_ENABLED=false` to use only an operator-configured provider.
+
 ### No-TMDB (OnStream-style) profile
 OnStream does **not** use TMDB for its catalog/playback (see `docs/ONSTREAM_BOOTSTRAP_NO_TMDB.md`). To mirror that:
 1. Set `TMDB_ENABLED=false` (no TMDB key needed).
-2. Set `UPSTREAM_ENABLED=true`, `UPSTREAM_BASE_URLS`, `UPSTREAM_HOST_PARAM=host`, `UPSTREAM_HOST_VALUE=moviebox.ph`, `UPSTREAM_SIGNING_ALGORITHM=hmac-md5`, `UPSTREAM_SIGNING_FORMAT=ts|2|hmac`, and supply your **authorized** runtime `UPSTREAM_SIGNING_SECRET` (or bearer token).
-3. Keep the pre-filled `/wefeed-mobile-bff/...` path templates and POST method settings from `.env.example`.
-4. Call `GET /api/bootstrap` on startup (tab layout + control plane), then `/api/catalog/*`, `/api/streams/resolve`, `/api/subtitles`.
-5. `TMDB_ENABLED=false` + `UPSTREAM_ENABLED=true` is covered by `server/test/aoneroom.test.js`.
+2. For dynamic mode, leave `UPSTREAM_ENABLED=false` and keep the default `UPSTREAM_RUNTIME_CONFIG_ENABLED=true`; no user-entered API variables are needed. The page calls `/api/bootstrap`, then live search/detail/playback endpoints only when used.
+3. For a separately authorized manual provider, set `UPSTREAM_ENABLED=true` and configure its approved base URL and credentials; set runtime mode false if you do not want the runtime config fetch. Keep the documented path templates and methods from `.env.example`.
+4. The local tests use loopback mocks; they do not call private upstream APIs.
 
 ## 4) How OnStream concepts map to this backend
 
-(See `docs/ONSTREAM_CLIENT_STUDY.md` and `docs/API_INVENTORY.md` for evidence.)
+(See `docs/ONSTREAM_BOOTSTRAP_NO_TMDB.md` and `docs/ONSTREAM_API_INTEGRATION_INVENTORY.md` for source-backed evidence and contract gaps.)
 
 | OnStream client concept | MoviesPro wiring |
 |---|---|
-| Aoneroom `wefeed-mobile-bff` catalog/detail/search/rec/trending | The authorized upstream provider covers the same product functions with OnStream-compatible paths/methods (no TMDB needed). The optional TMDB provider is an alternate catalog source when an operator prefers it. |
+| Aoneroom `wefeed-mobile-bff` catalog/detail/search/rec/trending | Runtime mode wires documented search/detail/playback operations; discover, trending, and recommendations remain unsupported there. The manual authorized-upstream profile and optional TMDB provider have their own configured capabilities. |
 | `x-tr-signature` = `<ts>|2|HmacMD5hex(METHOD\npath)` + `host=moviebox.ph` | `UPSTREAM_SIGNING_ALGORITHM=hmac-md5`, `UPSTREAM_SIGNING_FORMAT=ts|2|hmac`, `UPSTREAM_HOST_PARAM=host`, `UPSTREAM_HOST_VALUE=moviebox.ph` (supply your own authorized secret) |
 | `play-info[/v2]` + `resource` -> stream URLs (HLS/DASH/MP4) | `UPSTREAM_PATH_PLAY_INFO` / `UPSTREAM_PATH_RESOURCE` -> `streams.resolve` normalizes + ranks (HLS preferred, quality-targeted, health-weighted, deduped) |
 | Captions (`get-stream-captions`/`get-ext-captions`/`get-local-captions`, `SubtitleDto`) | `UPSTREAM_PATH_CAPTIONS` -> `/api/subtitles` normalized to `{url,language,label,format,delayMs,headers}`; `/api/subtitles/convert` normalizes SRT->WebVTT |
-| Resolver manifest + 15 JS resolvers behind AndroidResolverBridge | **Not wired/bundled for execution.** Inventory documented in `API_INVENTORY.md`. External agent may add a sandboxed resolver-runner only for resolvers/content the operator is authorized to use. |
+| Resolver manifest + 15 JS resolvers behind AndroidResolverBridge | **Not wired/bundled for execution.** See `docs/ONSTREAM_API_INTEGRATION_INVENTORY.md`; execution remains out of scope. |
 | CDN media (`sacdn.hakunaymatata.com` manifests) | Served to the player via `/api/media/proxy` (Range passthrough) with host allowlist |
 | Downloads | `/api/downloads` job + `/api/downloads/:id/file` Range transfer (allowlisted) |
 
@@ -136,15 +144,17 @@ OnStream does **not** use TMDB for its catalog/playback (see `docs/ONSTREAM_BOOT
 
 ## 9) Security / compliance guardrails (must keep)
 
-- No hardcoded third-party secrets, gateway keys, or private tokens.
-- No OnStream/MovieBox client impersonation baked in; signing is generic and operator-supplied.
+- No APK credentials, gateway keys, or private tokens are hardcoded. Runtime config values are fetched server-side, used only for supported requests, and never sent to the browser.
+- Configure only provider access you are authorized to use. Runtime-mode signing is generated from the fetched gateway secret; do not log, persist, or expose that value.
 - Proxy/download restricted by host allowlist; methods limited to GET/HEAD for media.
 - Do not add scraper code that bypasses DRM/paywalls or violates ToS/copyright.
 
-## 10) Known gaps (for the external agent)
+## 10) Known gaps
 
 - No persistence (download jobs are in-memory; cache is in-memory).
 - No TMDB->upstream identity mapping beyond passing `id/season/episode`.
+- Runtime mode has no live home/discover/trending/recommendations feed; those remain local preview content.
+- The browser preview does not implement a full account-token flow; when `AUTH_SECRET` is configured, protected playback routes require a separately integrated bearer token.
 - No resolver-script execution sandbox (by design; needs legal/authorization review).
 - No rate limiting / CORS origin pinning / production TLS termination config.
 - Node 18 works but emits an `lru-cache` engine warning from transitive tooling; prefer Node >=20.

@@ -28,11 +28,10 @@ export async function fetchJson(url, {
       });
       clearTimeout(timer);
       if (!res.ok) {
-        const text = (await res.text().catch(() => '')).slice(0, 500);
         if (res.status >= 400 && res.status < 500) {
-          throw upstreamError(label, res.status, text);
+          throw upstreamError(label, res.status, 'upstream request failed');
         }
-        throw new Error(`HTTP ${res.status}: ${text}`);
+        throw new Error(`HTTP ${res.status}`);
       }
       return await res.json();
     } catch (err) {
@@ -42,7 +41,7 @@ export async function fetchJson(url, {
       if (attempt < retries) await sleep(150 * 2 ** attempt);
     }
   }
-  throw upstreamError(label, 0, lastErr?.message || 'network failure');
+  throw upstreamError(label, 0, 'network or timeout failure');
 }
 
 /** Concurrently try ordered base URLs, returning the first successful JSON response. */

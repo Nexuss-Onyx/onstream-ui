@@ -1,6 +1,5 @@
 import { tmdbProvider } from './tmdb.js';
 import { upstreamProvider } from './upstream.js';
-import { config } from '../config.js';
 
 export { tmdbProvider, upstreamProvider };
 
@@ -17,7 +16,7 @@ export function catalogProviders() {
 }
 
 export function playbackProviders() {
-  return config.upstream.enabled && upstreamProvider.ready() ? [upstreamProvider] : [];
+  return upstreamProvider.ready() ? [upstreamProvider] : [];
 }
 
 export function providerInventory() {
@@ -27,6 +26,6 @@ export function providerInventory() {
     role: p.role,
     capabilities: p.capabilities,
     ready: p.ready(),
-    ...(p.id === config.upstream.id ? { configuredPaths: upstreamProvider.configuredPaths() } : {}),
+    ...(p.id === upstreamProvider.id ? { configuredPaths: upstreamProvider.configuredPaths() } : {}),
   }));
 }

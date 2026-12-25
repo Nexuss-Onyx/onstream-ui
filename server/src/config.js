@@ -57,6 +57,7 @@ export const config = {
     signingHeader: process.env.UPSTREAM_SIGNING_HEADER || 'x-tr-signature',
     signingFormat: process.env.UPSTREAM_SIGNING_FORMAT || 'ts|2|hmac',
     authModule: process.env.UPSTREAM_AUTH_MODULE || '',
+    runtimeConfigEnabled: bool(process.env.UPSTREAM_RUNTIME_CONFIG_ENABLED, true),
     runtimeConfigUrl: process.env.UPSTREAM_RUNTIME_CONFIG_URL || '',
     tabsFile: process.env.UPSTREAM_TABS_FILE || path.resolve(__dirname, '../assets/appTab.json'),
     methods: {
@@ -89,6 +90,8 @@ export const config = {
 };
 
 export function publicConfig() {
+  const runtimeBootstrapEnabled = config.upstream.runtimeConfigEnabled;
+  const operatorUpstreamReady = config.upstream.enabled && config.upstream.baseUrls.length > 0;
   return {
     name: 'MoviesPro',
     version: '1.0.0',
@@ -100,8 +103,8 @@ export function publicConfig() {
     downloadAllowedHosts: config.downloadAllowedHosts,
     providers: [
       { id: 'tmdb', enabled: config.tmdb.enabled && Boolean(config.tmdb.apiKey), role: 'metadata' },
-      { id: config.upstream.id, enabled: config.upstream.enabled && config.upstream.baseUrls.length > 0, role: 'metadata+playback' },
+      { id: config.upstream.id, enabled: runtimeBootstrapEnabled || operatorUpstreamReady, role: 'metadata+playback' },
     ],
-    bootstrapAvailable: Boolean(config.upstream.enabled && config.upstream.baseUrls.length > 0),
+    bootstrapAvailable: Boolean(runtimeBootstrapEnabled || operatorUpstreamReady),
   };
 }

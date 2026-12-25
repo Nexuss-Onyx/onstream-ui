@@ -26,7 +26,7 @@ export function normalizeTitle(raw, source) {
     seasons: raw.season ?? raw.number_of_seasons ?? null,
     episodes: raw.episode ?? raw.number_of_episodes ?? null,
     externalIds: {
-      tmdb: raw.tmdb ?? (raw.media_type || raw.subject_type == null ? Number(id) || null : null),
+      tmdb: raw.tmdb ?? (source === 'tmdb' ? Number(id) || null : null),
       imdb: raw.imdb_id || null,
     },
     extras: raw._extras || undefined,

@@ -12,7 +12,8 @@ const cache = createCache({ ttlSeconds: config.cacheTtlSeconds, max: config.cach
 const router = express.Router();
 
 const cached = (key, fn) => cache.getOrSet(key, config.cacheTtlSeconds * 1000, fn).then((r) => r.value);
-const pickProvider = (id) => (id ? getProvider(id) : catalogProviders()[0]) || catalogProviders()[0];
+const pickProvider = (id) => (id ? getProvider(id) : catalogProviders()[0])
+  || (config.upstream.runtimeConfigEnabled ? upstreamProvider : null);
 const positiveInt = (v, fallback, max = 500) => {
   const n = Number.parseInt(v, 10);
   return Number.isFinite(n) && n > 0 ? Math.min(n, max) : fallback;
@@ -40,13 +41,11 @@ router.get('/providers', (req, res) => res.json({
   downloadAllowedHosts: config.downloadAllowedHosts,
 }));
 
-// OnStream-style bootstrap: client-config + tabs + bottom-tab/tab-operating/manifest
+// Fetch the documented unsigned runtime config on the server; never return its credentials.
 router.get('/bootstrap', async (req, res, next) => {
   try {
-    if (!upstreamProvider.ready()) {
-      throw providerNotConfigured('bootstrap', 'Set UPSTREAM_ENABLED=true and UPSTREAM_BASE_URLS in server/.env');
-    }
-    res.json(await cached('bootstrap', () => upstreamProvider.bootstrap()));
+    res.setHeader('cache-control', 'no-store');
+    res.json(await upstreamProvider.bootstrap({ force: req.query.refresh === '1' }));
   } catch (e) { next(e); }
 });
 
@@ -82,8 +81,19 @@ router.get('/catalog/search', async (req, res, next) => {
     const p = pickProvider(provider);
     if (!p || !p.search) throw badRequest('No configured provider supports search');
     const page = positiveInt(req.query.page, 1);
-    const data = await cached(`search:${p.id}:${mediaType}:${String(query).toLowerCase()}:${page}`,
-      () => p.search({ query: String(query).trim(), mediaType, page }));
+    const searchOptions = {
+      query: String(query).trim(), mediaType, page,
+      tabId: req.query.tabId,
+      sortBy: req.query.sortBy,
+      order: req.query.order,
+      yearMin: req.query.yearMin,
+      yearMax: req.query.yearMax,
+      genres: req.query.genres,
+      countries: req.query.countries,
+      hasResourceOnly: req.query.hasResourceOnly,
+    };
+    const data = await cached(`search:${p.id}:${mediaType}:${String(query).toLowerCase()}:${page}:${JSON.stringify(searchOptions)}`,
+      () => p.search(searchOptions));
     res.json(data);
   } catch (e) { next(e); }
 });
@@ -115,8 +125,8 @@ router.get('/catalog/suggest', async (req, res, next) => {
   try {
     const { keyword, limit = 10 } = req.query;
     if (!keyword) throw badRequest('keyword is required');
-    if (!upstreamProvider.ready() || !config.upstream.catalogPaths.suggest) {
-      throw providerNotConfigured('suggest', 'Set UPSTREAM_PATH_SUGGEST in server/.env');
+    if (!config.upstream.runtimeConfigEnabled && (!upstreamProvider.ready() || !config.upstream.catalogPaths.suggest)) {
+      throw providerNotConfigured('suggest', 'No runtime-config or operator-configured suggestion path is available');
     }
     res.json(await cached(`suggest:${keyword}:${limit}`, () => upstreamProvider.suggest({ keyword, limit })));
   } catch (e) { next(e); }
@@ -124,8 +134,8 @@ router.get('/catalog/suggest', async (req, res, next) => {
 
 router.get('/catalog/season-info/:id', async (req, res, next) => {
   try {
-    if (!upstreamProvider.ready() || !config.upstream.catalogPaths.seasonInfo) {
-      throw providerNotConfigured('season-info', 'Set UPSTREAM_PATH_SEASON_INFO in server/.env');
+    if (!config.upstream.runtimeConfigEnabled && (!upstreamProvider.ready() || !config.upstream.catalogPaths.seasonInfo)) {
+      throw providerNotConfigured('season-info', 'No runtime-config or operator-configured season-info path is available');
     }
     res.json(await cached(`season:${req.params.id}`, () => upstreamProvider.seasonInfo({ id: req.params.id })));
   } catch (e) { next(e); }
