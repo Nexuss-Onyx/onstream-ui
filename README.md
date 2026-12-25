@@ -19,7 +19,7 @@ Mobile-first **OnStream-inspired catalog UI and provider-agnostic movie backend*
 
 - No bundled private OnStream/MovieBox/Aoneroom gateway secrets, tokens, or certificates.
 - No third-party scraper/resolver code or Android `ResolverBridge` execution.
-- No claim of live Aoneroom catalog or playback availability. The most recent authorized runtime-config check returned HTTP 404 on the primary and four documented Aoneroom fallback hosts; details are in [`docs/RUNTIME_CONFIG_VERIFICATION.md`](docs/RUNTIME_CONFIG_VERIFICATION.md).
+- No claim of live Aoneroom catalog or playback availability. Direct probes of `/v2/client-config` on the built-in primary and four separately documented Aoneroom hosts returned HTTP 404; this does not establish native client failover. Details are in [`docs/RUNTIME_CONFIG_VERIFICATION.md`](docs/RUNTIME_CONFIG_VERIFICATION.md).
 
 ## Quick start
 

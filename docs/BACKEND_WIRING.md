@@ -2,7 +2,7 @@
 
 This guide describes the Express API and its connected vanilla-JavaScript preview UI. It documents implementation wiring, not proof that a private upstream is currently available. Runtime credentials are fetched by the server and are never returned to browser code.
 
-The latest authorized runtime-config attempt returned HTTP 404 on the primary and four documented Aoneroom fallback hosts. Local tests use loopback mocks; live backend end-to-end behavior is not verified. See `docs/RUNTIME_CONFIG_VERIFICATION.md` for the evidence and corrected claim.
+Direct probes of `/v2/client-config` on the built-in primary and four separately documented Aoneroom hosts returned HTTP 404; this does not establish a native retry sequence. Local tests use loopback mocks; live backend end-to-end behavior is not verified. See `docs/RUNTIME_CONFIG_VERIFICATION.md` for the evidence and corrected claim.
 
 ## 1) Runtime shape
 
@@ -156,7 +156,7 @@ OnStream does **not** use TMDB for its catalog/playback (see `docs/ONSTREAM_BOOT
 - No persistence (download jobs are in-memory; cache is in-memory).
 - No TMDB->upstream identity mapping beyond passing `id/season/episode`.
 - Runtime mode has no live home/discover/trending/recommendations feed; those remain local preview content.
-- The latest authorized config request returned HTTP 404 on the primary and four documented Aoneroom fallback hosts; live search/detail/playback are consequently unverified. See `docs/RUNTIME_CONFIG_VERIFICATION.md`.
+- Direct probes of `/v2/client-config` on the built-in primary and four separately documented Aoneroom hosts returned HTTP 404; live search/detail/playback remain unverified. See `docs/RUNTIME_CONFIG_VERIFICATION.md`.
 - The browser preview does not implement a full account-token flow; when `AUTH_SECRET` is configured, protected playback routes require a separately integrated bearer token.
 - No resolver-script execution sandbox (by design; needs legal/authorization review).
 - No rate limiting / CORS origin pinning / production TLS termination config.
