@@ -1,8 +1,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { config } from './config.js';
-import { createApp } from './app.js';
-
+import { createApp } from './express-app.js';
 export { createApp };
 const app = createApp();
 export default app;

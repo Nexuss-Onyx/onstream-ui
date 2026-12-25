@@ -8,6 +8,8 @@ The Services manifest routes all public requests to the single `onstream` servic
 
 Keep the project root at `.`. The service runs `npm run vercel-build`, which generates browser assets in root `public/` and Tauri's `dist/`. Vercel serves `public/` as static assets; `dist/` is only for Tauri. Do not select `server/` as the project root, add `src-tauri/` as a Vercel service, or set `dist/` as the Vercel output directory.
 
+The Node Function imports the uniquely named server module `server/src/express-app.js`; its function config excludes the source-only `client/` directory. The generated `public/app.js` remains a static CDN asset. This keeps browser code that uses `document` out of the server runtime. If no favicon asset exists, `/favicon.ico` returns `204` rather than invoking an unhandled path.
+
 ## Vercel project settings
 
 The service framework, entrypoint, build command, function duration, public rewrite, and security headers are defined in `vercel.json`. The config follows Vercel's Services model: build/runtime settings are inside the service entry, while public routes are top-level. Vercel Services are currently documented as Beta.

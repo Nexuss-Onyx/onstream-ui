@@ -34,6 +34,7 @@ export function createApp({ serveClient = !process.env.VERCEL } = {}) {
   if (config.env !== 'test') app.use(morgan('combined'));
   app.use('/api', createRateLimiter({ limit: 120, windowMs: 60_000 }), routes);
   if (serveClient) app.use(express.static(clientDir, { index: 'index.html' }));
+  app.get('/favicon.ico', (req, res) => res.status(204).end());
   app.get('/', (req, res) => res.json({
     service: 'OnStream API',
     health: '/api/health',

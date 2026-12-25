@@ -22,4 +22,6 @@ test('root Vercel entrypoint exports an Express app that serves API routes', asy
   const response = await fetch(`http://127.0.0.1:${port}/api/health`);
   assert.equal(response.status, 200);
   assert.equal((await response.json()).status, 'ok');
+  const favicon = await fetch(`http://127.0.0.1:${port}/favicon.ico`);
+  assert.equal(favicon.status, 204);
 });
