@@ -56,6 +56,10 @@ jobs:
       - name: Initialize Android project
         run: npx tauri android init --ci
 
+      - name: Verify Tauri global bridge is enabled
+        run: |
+          node -e 'const config = require("./src-tauri/tauri.conf.json"); if (config.app?.withGlobalTauri !== true) throw new Error("Tauri global bridge must be enabled");'
+
       - name: Build API 24 dual-ABI install-test APK
         run: npx tauri android build --apk --debug --target aarch64 --target armv7
 
