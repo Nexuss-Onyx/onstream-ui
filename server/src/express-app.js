@@ -20,7 +20,7 @@ function validateHostedConfig() {
   if (problems.length) throw new Error(`Invalid OnStream hosted configuration: ${problems.join('; ')}`);
 }
 
-export function createApp({ serveClient = !process.env.VERCEL } = {}) {
+export function createApp({ serveClient = !process.env.VERCEL, staticDir = clientDir } = {}) {
   validateHostedConfig();
   const app = express();
   app.disable('x-powered-by');
@@ -32,7 +32,7 @@ export function createApp({ serveClient = !process.env.VERCEL } = {}) {
   app.use(express.json({ limit: '256kb' }));
   if (config.env !== 'test') app.use(morgan('combined'));
   app.use('/api', createRateLimiter({ limit: 120, windowMs: 60_000 }), routes);
-  if (serveClient) app.use(express.static(clientDir, { index: 'index.html' }));
+  if (serveClient) app.use(express.static(staticDir, { index: 'index.html' }));
   app.get('/favicon.ico', (req, res) => res.status(204).end());
   app.get('/', (req, res) => res.json({
     service: 'OnStream API',

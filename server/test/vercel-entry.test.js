@@ -15,40 +15,64 @@ const close = async (server) => {
   await new Promise((resolve) => server.close(resolve));
 };
 
-test('hosted Vercel entrypoint starts without AUTH_SECRET and keeps health available', async (t) => {
+test('hosted Vercel entrypoint serves the browser app and keeps health available without AUTH_SECRET', async (t) => {
   const { default: app } = await import('../../src/index.js');
   assert.equal(typeof app, 'function');
   const server = http.createServer(app);
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => close(server));
   const { port } = server.address();
-  const response = await fetch(`http://127.0.0.1:${port}/api/health`);
-  assert.equal(response.status, 200);
-  assert.equal((await response.json()).status, 'ok');
-  const token = await fetch(`http://127.0.0.1:${port}/api/auth/token`, { method: 'POST' });
+  const origin = `http://127.0.0.1:${port}`;
+
+  const health = await fetch(`${origin}/api/health`);
+  assert.equal(health.status, 200);
+  assert.equal((await health.json()).status, 'ok');
+
+  const home = await fetch(`${origin}/`);
+  assert.equal(home.status, 200);
+  assert.match(home.headers.get('content-type') || '', /text\/html/);
+  const html = await home.text();
+  assert.match(html, /app-config\.js/);
+  assert.equal((html.match(/src="\.\/app-config\.js"/g) || []).length, 1);
+
+  for (const asset of ['/app.js', '/app-config.js', '/styles.css']) {
+    const response = await fetch(`${origin}${asset}`);
+    assert.equal(response.status, 200, `${asset} should be served from the generated public directory`);
+    assert.ok((await response.text()).length > 0, `${asset} should not be empty`);
+  }
+
+  const token = await fetch(`${origin}/api/auth/token`, { method: 'POST' });
   assert.equal(token.status, 503);
   assert.equal((await token.json()).error.code, 'AUTH_NOT_CONFIGURED');
   const { config } = await import('../src/config.js');
   const originalSecret = config.authSecret;
   try {
     config.authSecret = 'too-short';
-    const shortSecretToken = await fetch(`http://127.0.0.1:${port}/api/auth/token`, { method: 'POST' });
+    const shortSecretToken = await fetch(`${origin}/api/auth/token`, { method: 'POST' });
     assert.equal(shortSecretToken.status, 503);
     assert.equal((await shortSecretToken.json()).error.code, 'AUTH_NOT_CONFIGURED');
   } finally {
     config.authSecret = originalSecret;
   }
-  const playback = await fetch(`http://127.0.0.1:${port}/api/streams/resolve`);
+  const playback = await fetch(`${origin}/api/streams/resolve`);
   assert.equal(playback.status, 503);
   assert.equal((await playback.json()).error.code, 'AUTH_NOT_CONFIGURED');
-  const favicon = await fetch(`http://127.0.0.1:${port}/favicon.ico`);
+  const favicon = await fetch(`${origin}/favicon.ico`);
   assert.equal(favicon.status, 204);
 });
 
-test('Vercel routes only API paths to Express and loads app-config.js once', async () => {
+test('Vercel routes browser and API paths to Express and packages generated public assets', async () => {
   const manifest = JSON.parse(await readFile(new URL('../../vercel.json', import.meta.url), 'utf8'));
-  assert.deepEqual(manifest.rewrites, [{ source: '/api/(.*)', destination: { service: 'onstream' } }]);
-  assert.equal(manifest.services.onstream.functions['src/index.js'].excludeFiles, 'client/**');
-  const html = await readFile(new URL('../../client/index.html', import.meta.url), 'utf8');
-  assert.equal((html.match(/src="\.\/app-config\.js"/g) || []).length, 1);
+  assert.deepEqual(manifest.rewrites, [{ source: '/(.*)', destination: { service: 'onstream' } }]);
+  const functionConfig = manifest.services.onstream.functions['src/index.js'];
+  assert.equal(functionConfig.includeFiles, 'public/**');
+  assert.equal(functionConfig.excludeFiles, 'client/**');
+
+  for (const file of ['index.html', 'app.js', 'app-config.js', 'styles.css']) {
+    const content = await readFile(new URL(`../../public/${file}`, import.meta.url));
+    assert.ok(content.length > 0, `public/${file} should be generated for the function bundle`);
+  }
+
+  const sourceHtml = await readFile(new URL('../../client/index.html', import.meta.url), 'utf8');
+  assert.equal((sourceHtml.match(/src="\.\/app-config\.js"/g) || []).length, 1);
 });

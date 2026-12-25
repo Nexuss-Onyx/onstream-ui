@@ -1,4 +1,4 @@
-import { mkdir, rm, copyFile, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, copyFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
@@ -19,8 +19,15 @@ const configScript = `window.__ONSTREAM_CONFIG__ = Object.freeze({ backendOrigin
 
 for (const output of outputs) {
   await rm(output, { recursive: true, force: true });
-  await mkdir(output, { recursive: true });
-  for (const file of files) await copyFile(resolve(source, file), resolve(output, file));
-  await writeFile(resolve(output, 'app-config.js'), configScript, 'utf8');
+  await mkdir(output, { recursive: true, mode: 0o755 });
+  await chmod(output, 0o755);
+  for (const file of files) {
+    const destination = resolve(output, file);
+    await copyFile(resolve(source, file), destination);
+    await chmod(destination, 0o644);
+  }
+  const configPath = resolve(output, 'app-config.js');
+  await writeFile(configPath, configScript, 'utf8');
+  await chmod(configPath, 0o644);
 }
 console.log(`Bundled ${files.length} app files plus runtime origin config into dist/ and public/.`);
