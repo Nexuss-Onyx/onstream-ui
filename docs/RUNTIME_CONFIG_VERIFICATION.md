@@ -22,14 +22,16 @@ Two live API6 search attempts returned HTTP 403. The first included `host=movieb
 
 6. **Client information is constructed locally.** `X-Client-Info` comes from the Android `AB.y01` model and helper, not from `/v2/client-config`. Startup applies package `com.community.newroom`, version `os.3.0.15.5000.03`, and code `50050003` (`MovieBoxApplication.java:547–550`). The factory reads OS release, brand/model, locale, network, timezone, SIM operator, and local identifiers (`AB.x01`). For normal requests it uses install channel `ps` and a per-request device UUID (`AB_me.java:2047–2081`).
 
-   MoviesPro constructs the same DTO schema without reading an owner device. It uses the static app constants, `install_store=gp`, a generated per-request `device_id`, and a separate synthetic `gaid`. Missing Android runtime values are placeholders (`unknown`, `und`, `NETWORK_UNKNOWN`, empty region/SIM, `UTC`); these are not actual device values. `ONSTREAM_CLIENT_INFORMATION_JSON` remains a server-only optional override.
+   MoviesPro constructs the same DTO schema without reading an owner device. Its profile uses generated identifiers and placeholders rather than Android runtime/local values; `/v2/client-config` does not supply those values. The source factory escapes client-info characters outside printable ASCII as `\uXXXX` (`AB_me.java:2082–2099`); MoviesPro now mirrors that encoding. The current `install_store=gp` remains a synthetic backend value, not a confirmed native value from the available field-mapping excerpt. `ONSTREAM_CLIENT_INFORMATION_JSON` remains a server-only optional override.
 
-7. **Retry boundary.** The native handler retries a qualifying 429 once, with exclusions; it has a separate 401 signature-expired branch (`AB_QQ1.java:81–94`). MoviesPro does not fail over on 401/403/429.
+7. **Filtered-search DTO.** The APK builds top-level `page`, `perPage=10`, and `keyword`, then optional `tabId`, `sortBy`, and `order`; filters are nested under `filters` (`AB_t01.java:2753–2792`). That object uses integer `yearMin`/`yearMax`, list-valued singular keys `genre`/`country`, and `hasResourceOnly: true` only when enabled. MoviesPro now emits that shape from its plural route inputs. This correction applies to filtered searches; it does not explain the earlier unfiltered HTTP 403.
+
+8. **Retry boundary.** The native handler retries a qualifying 429 once, with exclusions; it has a separate 401 signature-expired branch (`AB_QQ1.java:81–94`). MoviesPro does not fail over on 401/403/429.
 
 ## What MoviesPro implements
 
 - Runtime config fetch defaults to `https://api.filmdoos.com/v2/client-config`, validates the observed routing-document keys, caps responses at 65,536 bytes, rejects redirects, caches successful data in memory for five minutes, and redacts document values from public bootstrap output.
-- Production BFF requests default to the APK-proven `https://api6.aoneroom.com` base; tests use a loopback mock. Runtime search sends the observed POST body and omits the host query filtered by the native helper. It uses the server-side signing material, Base64 HMAC output, common client headers, timestamp-derived client token, and generated synthetic client-info.
+- Production BFF requests default to the APK-proven `https://api6.aoneroom.com` base; tests use a loopback mock. Runtime search omits the host query filtered by the native helper and now serializes filtered criteria under the APK's nested `filters` object with integer year bounds, list-valued singular keys, and a true-only boolean. It uses the server-side signing material, Base64 HMAC output, common client headers, timestamp-derived client token, and synthetic client-info with APK-style Unicode escaping.
 - Supported runtime mappings include search, suggest, detail, season-info, play-info, resource, and captions. Unsupported discover, trending, and recommendations remain disabled. The adapter is partial and does not reproduce the complete Android client-info runtime values or every request flow.
 - The HTTP utility rejects redirects, does not fail over on 401/403/429, and supports one bounded 429 retry where enabled. No UI files were changed and nothing was deployed.
 
@@ -40,12 +42,12 @@ Two live API6 search attempts returned HTTP 403. The first included `host=movieb
 | Source route audit | Fresh-start config base `api.filmdoos.com`; ordinary BFF default `api6.aoneroom.com`; search has no base override and no outgoing host query | Static APK behavior; not a claim about a device’s persisted winner |
 | Live config fetch | HTTP 200, 613-byte routing document; bootstrap also loaded the selected `api.filmdoos.com` config | The config endpoint and document shape were available in this run |
 | Live signed search | Two API6 requests returned HTTP 403; the second omitted `host` per the APK helper | No catalog results; the status does not reveal the rejected requirement |
-| Local tests | `npm test`: 9 passed, 0 failed | DTO/profile behavior, signing/header construction, distinct config/BFF base selection, search query mapping, redaction, bounds, concurrency, redirects, retry behavior, and backend regressions |
+| Local tests | `npm test`: 10 passed, 0 failed | DTO/profile behavior, Unicode escaping, nested filtered-search mapping, signing/header construction, distinct config/BFF base selection, redaction, bounds, concurrency, redirects, retry behavior, and backend regressions |
 | Live detail/playback | Not tested because search remained denied | No live detail, play-info, resource, captions, or playback success was observed |
 
 ## Corrected claim
 
-**MoviesPro now matches the inspected config/BFF base split and the APK’s search host-filter behavior, and the local test suite passes. The config fetch returned HTTP 200, but the source-matched signed search still returned HTTP 403; live catalog, detail, and playback access are not verified end-to-end.** The 403 reason remains unresolved, and MoviesPro’s synthetic client-info still differs from Android runtime values.
+**MoviesPro matches the inspected config/BFF base split and search host-filter behavior, and now matches the APK’s filtered-search DTO nesting. The prior unfiltered signed API6 searches still returned HTTP 403; the filter correction does not explain those results.** The 403 reason remains unresolved, live catalog/detail/playback access is unverified, and synthetic client-info values still differ from the Android runtime profile.
 
 ## Related source and implementation files
 

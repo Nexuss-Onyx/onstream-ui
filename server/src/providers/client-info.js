@@ -86,6 +86,12 @@ function normalizeClientInformationProfile(profile) {
   return normalized;
 }
 
+function stringifyClientInformation(profile) {
+  return JSON.stringify(profile).replace(/[\u007f-\uffff]/g, (character) => (
+    `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`
+  ));
+}
+
 export function resolveClientInformation(overrideJson = '') {
   if (typeof overrideJson === 'string' && overrideJson.trim()) {
     if (overrideJson.length > 2048) return null;
@@ -98,7 +104,7 @@ export function resolveClientInformation(overrideJson = '') {
     const profile = normalizeClientInformationProfile(parsed);
     if (!profile) return null;
     return {
-      json: JSON.stringify(profile),
+      json: stringifyClientInformation(profile),
       profile,
       source: 'server-override',
       synthetic: false,
@@ -107,7 +113,7 @@ export function resolveClientInformation(overrideJson = '') {
 
   const profile = buildSyntheticClientInformation();
   return {
-    json: JSON.stringify(profile),
+    json: stringifyClientInformation(profile),
     profile,
     source: 'apk-source-synthetic',
     synthetic: true,

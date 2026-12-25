@@ -67,3 +67,18 @@ test('a server override must be a valid APK DTO and is normalized to known seria
   assert.equal(resolveClientInformation('{invalid'), null);
   assert.equal(resolveClientInformation('x'.repeat(2049)), null);
 });
+
+test('client-info serializer escapes non-ASCII code units like the APK header factory', () => {
+  const profile = {
+    ...buildSyntheticClientInformation({ deviceId: 'device', gaid: 'gaid' }),
+    region: '中国',
+    brand: 'Écran',
+  };
+  const result = resolveClientInformation(JSON.stringify(profile));
+  assert.equal(result.profile.region, '中国');
+  assert.equal(JSON.parse(result.json).brand, 'Écran');
+  assert.ok(result.json.includes('\\u4e2d\\u56fd'));
+  assert.ok(result.json.includes('\\u00c9cran'));
+  assert.equal(result.json.includes('中国'), false);
+  assert.equal(result.json.includes('Écran'), false);
+});

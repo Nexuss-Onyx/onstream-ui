@@ -177,6 +177,26 @@ test('runtime routing document stays redacted and source-shaped BFF requests are
   assert.equal(tokenTimestamp, timestamp);
   assert.equal(tokenDigest, crypto.createHash('md5').update([...timestamp].reverse().join('')).digest('hex'));
 
+  const filteredSearch = await get('/api/catalog/search?provider=authorized-upstream&query=Filtered&page=3&tabId=2&sortBy=release&order=desc&yearMin=1980&yearMax=2025&genres=action&genres=drama&countries=US&countries=GB&hasResourceOnly=true');
+  assert.equal(filteredSearch.status, 200);
+  const filteredSearchCall = seen.filter((item) => item.path.endsWith('/search/v2')).at(-1);
+  assert.deepEqual(filteredSearchCall.query, {});
+  assert.deepEqual(filteredSearchCall.body, {
+    keyword: 'Filtered',
+    page: 3,
+    perPage: 10,
+    tabId: '2',
+    sortBy: 'release',
+    order: 'desc',
+    filters: {
+      yearMin: 1980,
+      yearMax: 2025,
+      genre: ['action', 'drama'],
+      country: ['US', 'GB'],
+      hasResourceOnly: true,
+    },
+  });
+
   const detail = await get('/api/catalog/detail/7123456789?provider=authorized-upstream&mediaType=movie');
   assert.equal(detail.status, 200);
   assert.equal(detail.body.id, '7123456789');

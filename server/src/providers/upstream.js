@@ -106,6 +106,33 @@ function addIfPresent(query, key, value) {
   if (value !== undefined && value !== null && value !== '') query.set(key, String(value));
 }
 
+function addIntegerFilter(filters, key, value) {
+  if (value === undefined || value === null || value === '') return;
+  if (typeof value === 'string' && !/^-?\d+$/.test(value)) return;
+  const number = Number(value);
+  if (Number.isInteger(number) && number >= -2147483648 && number <= 2147483647) filters[key] = number;
+}
+
+function listFilter(value) {
+  if (value === undefined || value === null || value === '') return undefined;
+  const items = (Array.isArray(value) ? value : [value]).filter((item) => item !== undefined && item !== null && item !== '');
+  return items.length ? items : undefined;
+}
+
+function searchFilters(vars) {
+  const filters = {};
+  addIntegerFilter(filters, 'yearMin', vars.yearMin);
+  addIntegerFilter(filters, 'yearMax', vars.yearMax);
+  const genres = listFilter(vars.genres);
+  if (genres) filters.genre = genres;
+  const countries = listFilter(vars.countries);
+  if (countries) filters.country = countries;
+  if (vars.hasResourceOnly === true || vars.hasResourceOnly === 1 || ['true', '1'].includes(String(vars.hasResourceOnly).toLowerCase())) {
+    filters.hasResourceOnly = true;
+  }
+  return filters;
+}
+
 function dynamicRequest(operation, vars) {
   const query = new URLSearchParams();
   const body = {};
@@ -115,9 +142,11 @@ function dynamicRequest(operation, vars) {
       body.keyword = String(vars.query || vars.keyword || '').trim();
       body.page = Number(vars.page) || 1;
       body.perPage = 10;
-      for (const key of ['tabId', 'sortBy', 'order', 'yearMin', 'yearMax', 'genres', 'countries', 'hasResourceOnly']) {
+      for (const key of ['tabId', 'sortBy', 'order']) {
         if (vars[key] !== undefined && vars[key] !== '') body[key] = vars[key];
       }
+      const filters = searchFilters(vars);
+      if (Object.keys(filters).length) body.filters = filters;
       break;
     case 'suggest':
       query.set('host', host);
