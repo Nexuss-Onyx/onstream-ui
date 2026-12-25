@@ -13,19 +13,21 @@ A Tauri v2 Android app packaged as a standalone APK. The app bundles its UI and 
 
 ## Build locally
 
-Requirements: Node.js 22+, Rust stable with `aarch64-linux-android`, Java 21, Android SDK platform/build tools 35, and Android NDK 27.2.12479018.
+Requirements: Node.js 22+, Rust stable with `aarch64-linux-android` and `armv7-linux-androideabi`, Java 21, Android SDK platform/build tools 35, and Android NDK 27.2.12479018. The APK minimum is explicitly set to API 24 (Android 7).
 
 ```bash
 npm ci
 npx tauri android init --ci
-npx tauri android build --apk --debug --target aarch64
+npx tauri android build --apk --debug --target aarch64 --target armv7
 ```
 
-The debug APK is signed for device testing. The web assets are bundled from `client/` into an isolated `dist/` directory; the preview artwork files are not included in the APK.
+The debug APK is a universal ARM package containing both `arm64-v8a` and `armeabi-v7a`; CI verifies the packaged minSdk and both native libraries. The web assets are bundled from `client/` into an isolated `dist/` directory; the preview artwork files are not included in the APK.
 
 ## GitHub CI release
 
-The `.github/workflows/android-release.yml` workflow builds an arm64 debug APK and creates a GitHub prerelease. Push a tag matching `onstream-android-v*` to release a build, or run the workflow manually from GitHub Actions. The release is a downloadable test APK, not a Play Store publication.
+The `.github/workflows/android-release.yml` workflow builds an API 24 dual-ABI debug APK and creates a GitHub prerelease. Push a tag matching `onstream-android-v*` to release a build, or run the workflow manually from GitHub Actions. The release is a downloadable test APK, not a Play Store publication.
+
+Tauri's current platform table lists Android 8+ as its current support baseline. Although this APK targets Android 7/API 24 for installation testing, runtime compatibility on Android 7 is not claimed; older System WebView versions may prevent the app from starting or connecting to the Tauri bridge. See [Tauri issue #8788](https://github.com/tauri-apps/tauri/issues/8788).
 
 ## Backend project
 

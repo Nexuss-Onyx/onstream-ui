@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-android-apk:
-    name: Build arm64 Android APK
+    name: Build API 24 universal Android APK
     runs-on: ubuntu-24.04
     steps:
       - name: Check out source
@@ -48,7 +48,7 @@ jobs:
       - name: Set up Rust Android target
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: aarch64-linux-android, armv7-linux-androideabi
 
       - name: Install JavaScript dependencies
         run: npm ci
@@ -56,19 +56,33 @@ jobs:
       - name: Initialize Android project
         run: npx tauri android init --ci
 
-      - name: Build installable test APK
-        run: npx tauri android build --apk --debug --target aarch64
+      - name: Build API 24 dual-ABI install-test APK
+        run: npx tauri android build --apk --debug --target aarch64 --target armv7
+
+      - name: Verify APK minimum API and native ABIs
+        run: |
+          APK_FILE=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*universal*.apk' -print -quit)
+          test -n "$APK_FILE"
+          BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK_FILE")
+          printf '%s\n' "$BADGING"
+          grep -F "sdkVersion:'24'" <<< "$BADGING"
+          grep -F 'arm64-v8a' <<< "$BADGING"
+          grep -F 'armeabi-v7a' <<< "$BADGING"
+          unzip -l "$APK_FILE" | grep -F 'lib/arm64-v8a/libapp_lib.so'
+          unzip -l "$APK_FILE" | grep -F 'lib/armeabi-v7a/libapp_lib.so'
 
       - name: Upload APK to GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          name: OnStream Android test ${{ github.event_name == 'workflow_dispatch' && format('ci-{0}', github.run_number) || github.ref_name }}
+          name: OnStream Android API 24 dual-ABI install test ${{ github.event_name == 'workflow_dispatch' && format('ci-{0}', github.run_number) || github.ref_name }}
           tag_name: ${{ github.event_name == 'workflow_dispatch' && format('onstream-android-v0.1.0-ci.{0}', github.run_number) || github.ref_name }}
           target_commitish: ${{ github.sha }}
           prerelease: true
           generate_release_notes: true
           body: |
-            Installable arm64 APK for device testing. This is a GitHub prerelease, not a Play Store publication.
+            Universal API 24 debug APK for install testing. It includes arm64-v8a and armeabi-v7a so it can install on 64-bit and 32-bit ARM devices. This is a GitHub prerelease, not a Play Store publication.
+
+            Tauri's current platform table lists Android 8+ as its current support baseline. Android 7/API 24 installation is targeted here, but runtime compatibility is not claimed; Tauri's Android 7 issue documents startup problems with older System WebView versions: https://github.com/tauri-apps/tauri/issues/8788
 
             The app fetches and validates its required runtime configuration at startup. The current configuration document contains routing fields only; live catalog/search remains disabled until authorized server-side signing material is provisioned.
           files: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
