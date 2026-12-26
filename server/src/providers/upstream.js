@@ -258,6 +258,8 @@ async function call(template, vars = {}, method = 'GET', body = undefined, opera
     method: effectiveMethod,
     headers: buildHeaders(effectiveMethod, path, c),
     label: c.displayName,
+    diagnosticsProvider: 'authorized-upstream',
+    operation,
     retries: dynamic ? 0 : config.maxRetries,
     retry429Once: dynamic,
   };

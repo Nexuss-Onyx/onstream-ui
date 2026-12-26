@@ -84,7 +84,12 @@ function showToast(message) {
 }
 
 function parseApiError(body, status) {
-  return body?.error?.message || body?.message || `Backend returned HTTP ${status}.`;
+  const error = body?.error;
+  const message = error?.message || body?.message || `Backend returned HTTP ${status}.`;
+  const correlationId = error?.code === 'UPSTREAM_ERROR' ? error?.details?.correlationId : null;
+  return typeof correlationId === 'string' && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(correlationId)
+    ? `${message} (ref: ${correlationId})`
+    : message;
 }
 
 function encodeBase64Url(bytes) {

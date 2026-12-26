@@ -9,6 +9,8 @@ const close = async (server) => {
   await new Promise((resolve) => server.close(resolve));
 };
 
+const correlationIdPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
 test('HTTP utility rejects redirects and does not follow an auth failure to another base', async (t) => {
   let redirectedRequests = 0;
   let authRequests = 0;
@@ -40,7 +42,8 @@ test('HTTP utility rejects redirects and does not follow an auth failure to anot
 
   await assert.rejects(
     fetchJson(`http://127.0.0.1:${firstPort}/redirect`, { retries: 3 }),
-    (error) => error.code === 'UPSTREAM_ERROR' && error.upstreamStatus === 302,
+    (error) => error.code === 'UPSTREAM_ERROR' && error.upstreamStatus === 302
+      && !error.correlationId && !error.details?.correlationId,
   );
   assert.equal(redirectedRequests, 0);
 
@@ -51,10 +54,102 @@ test('HTTP utility rejects redirects and does not follow an auth failure to anot
       { retries: 3 },
     ),
     (error) => error.code === 'UPSTREAM_ERROR' && error.upstreamStatus === 401
+      && !error.correlationId && !error.details?.correlationId
       && !JSON.stringify(error).includes('sensitive-body-must-not-leak'),
   );
   assert.equal(authRequests, 1);
   assert.equal(fallbackRequests, 0);
+});
+
+test('opt-in upstream 403 diagnostics expose a safe reference and redact request and response data', async (t) => {
+  const queryMarker = 'private-query-marker';
+  const tokenMarker = 'gateway-token-marker';
+  const deviceMarker = 'private-device-identifier-marker';
+  const requestBodyMarker = 'private-request-body-marker';
+  const responseBodyMarker = 'private-upstream-response-marker';
+  let receivedRequest;
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      receivedRequest = {
+        url: req.url,
+        authorization: req.headers.authorization,
+        clientInfo: req.headers['x-client-info'],
+        body: Buffer.concat(chunks).toString(),
+      };
+      res.statusCode = 403;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ message: responseBodyMarker, token: `Bearer ${tokenMarker}` }));
+    });
+  });
+  const port = await listen(server);
+  t.after(() => close(server));
+
+  const capturedLogs = [];
+  const originalConsoleError = console.error;
+  console.error = (...args) => capturedLogs.push(args);
+  let failure;
+  try {
+    await assert.rejects(
+      fetchJson(`http://127.0.0.1:${port}/search?query=${queryMarker}`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${tokenMarker}`,
+          'x-client-info': deviceMarker,
+        },
+        body: JSON.stringify({ query: queryMarker, private: requestBodyMarker }),
+        label: 'Authorized Upstream',
+        diagnosticsProvider: 'authorized-upstream',
+        operation: 'search',
+        retries: 0,
+      }),
+      (error) => {
+        failure = error;
+        assert.equal(error.code, 'UPSTREAM_ERROR');
+        assert.equal(error.upstreamStatus, 403);
+        assert.equal(error.details.upstreamStatus, 403);
+        assert.match(error.details.correlationId, correlationIdPattern);
+        return true;
+      },
+    );
+  } finally {
+    console.error = originalConsoleError;
+  }
+
+  assert.deepEqual(receivedRequest, {
+    url: `/search?query=${queryMarker}`,
+    authorization: `Bearer ${tokenMarker}`,
+    clientInfo: deviceMarker,
+    body: JSON.stringify({ query: queryMarker, private: requestBodyMarker }),
+  });
+  assert.equal(capturedLogs.length, 1);
+  assert.equal(capturedLogs[0][0], '[OnStream] upstream_request_failed');
+  const diagnostic = JSON.parse(capturedLogs[0][1]);
+  assert.deepEqual(Object.keys(diagnostic).sort(), [
+    'attempts', 'correlationId', 'event', 'failureKind', 'method', 'operation',
+    'provider', 'upstreamHost', 'upstreamStatus',
+  ].sort());
+  assert.equal(diagnostic.event, 'upstream_request_failed');
+  assert.equal(diagnostic.correlationId, failure.details.correlationId);
+  assert.equal(diagnostic.provider, 'authorized-upstream');
+  assert.equal(diagnostic.operation, 'search');
+  assert.equal(diagnostic.upstreamHost, '127.0.0.1');
+  assert.equal(diagnostic.method, 'POST');
+  assert.equal(diagnostic.upstreamStatus, 403);
+  assert.equal(diagnostic.attempts, 1);
+  assert.equal(diagnostic.failureKind, 'http');
+
+  const serializedOutput = JSON.stringify({ capturedLogs, error: failure });
+  for (const forbidden of [
+    tokenMarker,
+    deviceMarker,
+    queryMarker,
+    requestBodyMarker,
+    responseBodyMarker,
+  ]) {
+    assert.equal(serializedOutput.includes(forbidden), false, `diagnostics leaked ${forbidden}`);
+  }
 });
 
 test('429 is retried exactly once only when the source-backed option is enabled', async (t) => {
