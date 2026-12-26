@@ -19,6 +19,18 @@ if (backendOrigin) {
   }
 }
 const configScript = `window.__ONSTREAM_CONFIG__ = Object.freeze({ backendOrigin: ${JSON.stringify(backendOrigin)} });\n`;
+const browserPlugins = process.env.ONSTREAM_BROWSER_BUILD === '1'
+  ? [{
+    name: 'tauri-browser-stubs',
+    setup(buildContext) {
+      const stubPath = resolve(root, 'scripts/tauri-browser-stubs.js');
+      buildContext.onResolve(
+        { filter: /^@tauri-apps\/plugin-(deep-link|opener)$/ },
+        () => ({ path: stubPath }),
+      );
+    },
+  }]
+  : [];
 
 for (const output of outputs) {
   await rm(output, { recursive: true, force: true });
@@ -39,6 +51,7 @@ for (const output of outputs) {
     platform: 'browser',
     format: 'esm',
     target: 'es2020',
+    plugins: browserPlugins,
     minify: process.env.NODE_ENV === 'production',
     logLevel: 'warning'
   });
