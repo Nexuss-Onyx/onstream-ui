@@ -8,6 +8,7 @@ const errorState = document.querySelector('#error-state');
 const pageContent = document.querySelector('#page-content');
 const toast = document.querySelector('#toast');
 const config = window.__ONSTREAM_CONFIG__ || { backendOrigin: '' };
+const isTestBuild = config.testBuild === true;
 const nativeInvoke = window.__TAURI__?.core?.invoke;
 const isNative = typeof nativeInvoke === 'function';
 const isTauriShell = isNative || window.location.protocol === 'tauri:' || window.location.hostname === 'tauri.localhost';
@@ -40,6 +41,13 @@ const state = {
 const escapeHtml = (value = '') => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 const backendOrigin = () => String(config.backendOrigin || (isNative ? '' : window.location.origin)).replace(/\/$/, '');
 const apiEndpoint = path => `${backendOrigin() || '(missing backend origin)'}${path}`;
+
+function withTestModeMarker(path) {
+  if (!isTestBuild) return path;
+  const url = new URL(path, 'https://onstream.test');
+  url.searchParams.set('onstream_test_mode', '1');
+  return `${url.pathname}${url.search}`;
+}
 
 class ApiError extends Error {
   constructor(message, status = 0, endpoint = '') {
@@ -103,6 +111,7 @@ async function sha256Base64Url(value) {
 }
 
 function readStoredSession() {
+  if (isTestBuild) return;
   try {
     const saved = JSON.parse(localStorage.getItem(SESSION_KEY) || 'null');
     if (!saved || typeof saved.accessToken !== 'string' || !Number.isFinite(saved.expiresAt)) return;
@@ -205,13 +214,14 @@ function encodeProfileHeader(profile) {
 }
 
 async function request(path, { method = 'GET', body, authorization, clientProfile } = {}) {
-  const endpoint = apiEndpoint(path);
-  if (!path.startsWith('/api/')) throw new ApiError('Requests must remain under /api/.', 0, endpoint);
+  if (!path.startsWith('/api/')) throw new ApiError('Requests must remain under /api/.', 0, apiEndpoint(path));
+  const requestPath = withTestModeMarker(path);
+  const endpoint = apiEndpoint(requestPath);
   if (isTauriShell && !isNative) throw new ApiError('The native Tauri backend bridge is unavailable in this app build.', 0, endpoint);
   if (isNative) {
     try {
       const response = await nativeInvoke('backend_request', {
-        path,
+        path: requestPath,
         method,
         body: body === undefined ? null : body,
         authorization: authorization || null,
@@ -230,7 +240,7 @@ async function request(path, { method = 'GET', body, authorization, clientProfil
   if (!backendOrigin()) throw new ApiError('No API origin is configured for this browser build.', 0, endpoint);
   let response;
   try {
-    response = await fetch(new URL(path, `${backendOrigin()}/`).href, {
+    response = await fetch(new URL(requestPath, `${backendOrigin()}/`).href, {
       method,
       headers: {
         accept: 'application/json',
@@ -258,6 +268,9 @@ async function request(path, { method = 'GET', body, authorization, clientProfil
 }
 
 async function authenticatedRequest(path, options = {}) {
+  if (isTestBuild) {
+    return request(path, { ...options, clientProfile: await getClientProfile() });
+  }
   if (!state.accessToken || state.tokenExpiresAt <= Date.now() + 5000) {
     clearSession();
     throw new ApiError('Your sign-in has expired. Sign in with Google again to continue.', 401, apiEndpoint('/api/auth/verify'));
@@ -328,6 +341,9 @@ function renderResultCard(item) {
 }
 
 function renderGoogleSignInCard() {
+  if (isTestBuild) {
+    return `<section class="info-card warning-card"><h2>Test APK · sign-in skipped</h2><p>The temporary test marker enables live browse, search, title details and playback without a Google session. Android profile checks remain active; account and download-management routes stay protected.</p><button class="secondary-button" data-page="status" type="button">Check backend connection</button></section>`;
+  }
   if (!isNative) {
     return `<section class="info-card warning-card"><h2>Android app sign-in required</h2><p>Google sign-in and the authenticated live catalog are available in the Android app.</p></section>`;
   }
@@ -342,22 +358,32 @@ function renderGoogleSignInCard() {
 
 function renderHome() {
   const signedIn = Boolean(state.accessToken);
-  return `<div class="hero"><p class="eyebrow">ONSTREAM LIVE</p><h1>Stories worth staying in for.</h1><p>Search live catalog results from the connected backend. Titles and artwork appear only when the upstream returns them.</p></div>
-    ${signedIn
-      ? `<section class="info-card success-card"><div class="status-line"><span class="status-dot"></span><strong>Google account connected</strong></div><p>${escapeHtml(state.userEmail || 'Signed-in account')}</p></section>${renderSearchForm(state.searchQuery)}<button class="secondary-button" data-page="search" type="button">Open live search</button>`
-      : renderGoogleSignInCard()}
-    <section class="empty-catalog"><h2>Live catalog only</h2><p>No sample titles or artwork are inserted. Search results load from the configured upstream after sign-in.</p></section>`;
+  const heroLabel = isTestBuild ? 'ONSTREAM TEST APK' : 'ONSTREAM LIVE';
+  const heroCopy = isTestBuild
+    ? 'Use this temporary build to verify live browse, search, title details and playback without Google sign-in.'
+    : 'Search live catalog results from the connected backend. Titles and artwork appear only when the upstream returns them.';
+  const catalogTitle = isTestBuild ? 'Temporary live catalog test mode' : 'Live catalog only';
+  const catalogCopy = isTestBuild
+    ? 'The APK sends a test marker instead of a user session. Only user-facing catalog and playback routes accept it.'
+    : 'No sample titles or artwork are inserted. Search results load from the configured upstream after sign-in.';
+  return `<div class="hero"><p class="eyebrow">${heroLabel}</p><h1>Stories worth staying in for.</h1><p>${heroCopy}</p></div>
+    ${isTestBuild
+      ? `${renderGoogleSignInCard()}${renderSearchForm(state.searchQuery)}<button class="secondary-button" data-page="search" type="button">Open live search</button>`
+      : signedIn
+        ? `<section class="info-card success-card"><div class="status-line"><span class="status-dot"></span><strong>Google account connected</strong></div><p>${escapeHtml(state.userEmail || 'Signed-in account')}</p></section>${renderSearchForm(state.searchQuery)}<button class="secondary-button" data-page="search" type="button">Open live search</button>`
+        : renderGoogleSignInCard()}
+    <section class="empty-catalog"><h2>${catalogTitle}</h2><p>${catalogCopy}</p></section>`;
 }
 
 function renderSearch() {
-  if (!state.accessToken) return `<p class="eyebrow">SEARCH</p><h1>Search titles</h1>${renderGoogleSignInCard()}`;
+  if (!isTestBuild && !state.accessToken) return `<p class="eyebrow">SEARCH</p><h1>Search titles</h1>${renderGoogleSignInCard()}`;
   let resultMarkup = '';
   if (state.loading) resultMarkup = '<div class="info-card"><p>Searching the live catalog…</p></div>';
   else if (state.searchError) resultMarkup = `<div class="info-card warning-card"><h2>Search failed</h2><p>${escapeHtml(state.searchError)}</p></div>`;
   else if (Array.isArray(state.searchResults) && state.searchResults.length) resultMarkup = `<div class="result-list">${state.searchResults.map(renderResultCard).join('')}</div>`;
   else if (Array.isArray(state.searchResults)) resultMarkup = '<div class="empty-catalog"><h2>No matches returned</h2><p>The live catalog returned no results for this search.</p></div>';
   else resultMarkup = '<div class="empty-catalog"><h2>Search the live catalog</h2><p>Enter a title above. No preview or sample results are inserted.</p></div>';
-  return `<p class="eyebrow">SEARCH</p><h1>Search live titles</h1>${renderSearchForm(state.searchQuery)}${resultMarkup}`;
+  return `<p class="eyebrow">SEARCH</p><h1>Search live titles</h1>${isTestBuild ? renderGoogleSignInCard() : ''}${renderSearchForm(state.searchQuery)}${resultMarkup}`;
 }
 
 function renderDetail() {
@@ -411,6 +437,7 @@ function renderStatus() {
 function renderAccount() {
   const boot = state.bootstrap || {};
   const runtime = boot.runtimeConfig || {};
+  if (isTestBuild) return `<p class="eyebrow">ACCOUNT</p><h1>Account sign-in is skipped in this test APK</h1>${renderGoogleSignInCard()}<button class="inline-button" data-page="search" type="button">Return to live search</button>`;
   if (!state.accessToken) return `<p class="eyebrow">ACCOUNT</p><h1>Account access</h1>${renderGoogleSignInCard()}`;
   const expires = state.tokenExpiresAt ? new Date(state.tokenExpiresAt).toLocaleTimeString() : '—';
   return `<p class="eyebrow">ACCOUNT</p><h1>Signed in</h1>
@@ -431,7 +458,7 @@ function renderPage() {
 }
 
 async function runSearch(query) {
-  if (!state.accessToken) {
+  if (!isTestBuild && !state.accessToken) {
     state.activePage = 'account';
     renderPage();
     return;
@@ -457,7 +484,7 @@ async function runSearch(query) {
 }
 
 async function openDetail(id, type, title) {
-  if (!state.accessToken) return;
+  if (!isTestBuild && !state.accessToken) return;
   state.selectedId = String(id);
   state.selectedType = type || 'movie';
   state.selectedTitle = title || '';
@@ -502,6 +529,10 @@ function attachPlayerErrorHandler() {
 }
 
 async function beginGoogleSignIn() {
+  if (isTestBuild) {
+    showToast('Google sign-in is disabled in this test APK.');
+    return;
+  }
   if (!isNative) {
     showToast('Google sign-in is available in the Android app.');
     return;
@@ -534,7 +565,7 @@ async function beginGoogleSignIn() {
 }
 
 async function exchangeOAuthHandoff(handoff) {
-  if (!isNative) return;
+  if (isTestBuild || !isNative) return;
   const handoffVerifier = localStorage.getItem(HANDOFF_VERIFIER_KEY);
   if (!handoffVerifier || !handoff) {
     localStorage.removeItem(HANDOFF_VERIFIER_KEY);
@@ -586,7 +617,7 @@ async function handleDeepLink(rawUrl) {
 }
 
 async function initializeDeepLinks() {
-  if (!isNative) return;
+  if (!isNative || isTestBuild) return;
   try {
     await onOpenUrl(urls => {
       for (const value of urls || []) void handleDeepLink(value);
@@ -612,7 +643,7 @@ async function loadBootstrap({ showGate = true } = {}) {
       return;
     }
     state.bootstrap = bootstrap;
-    if (state.accessToken && !(await verifyStoredSession())) clearSession();
+    if (!isTestBuild && state.accessToken && !(await verifyStoredSession())) clearSession();
     startup.hidden = true;
     app.hidden = false;
     renderPage();

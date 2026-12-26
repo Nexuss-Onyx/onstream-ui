@@ -9,6 +9,7 @@ const source = resolve(root, 'client');
 const outputs = [resolve(root, 'dist'), resolve(root, 'public')];
 const staticFiles = ['index.html', 'styles.css'];
 const backendOrigin = String(process.env.ONSTREAM_BACKEND_ORIGIN || '').trim().replace(/\/$/, '');
+const testBuild = process.env.ONSTREAM_TEST_BUILD === '1';
 if (backendOrigin) {
   const parsed = new URL(backendOrigin);
   if (parsed.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)) {
@@ -18,7 +19,7 @@ if (backendOrigin) {
     throw new Error('ONSTREAM_BACKEND_ORIGIN must be an origin only, without credentials, path, query, or fragment.');
   }
 }
-const configScript = `window.__ONSTREAM_CONFIG__ = Object.freeze({ backendOrigin: ${JSON.stringify(backendOrigin)} });\n`;
+const configScript = `window.__ONSTREAM_CONFIG__ = Object.freeze({ backendOrigin: ${JSON.stringify(backendOrigin)}, testBuild: ${testBuild} });\n`;
 const browserPlugins = process.env.ONSTREAM_BROWSER_BUILD === '1'
   ? [{
     name: 'tauri-browser-stubs',

@@ -13,10 +13,27 @@ permissions:
 
 jobs:
   build-android-test-apk:
-    name: Build API 24 universal Android test APK
+    name: Build ${{ matrix.label }} API 24 no-login test APK
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: ARM64
+            tauri_target: aarch64
+            rust_target: aarch64-linux-android
+            abi: arm64-v8a
+            other_abi: armeabi-v7a
+          - label: ARMv7
+            tauri_target: armv7
+            rust_target: armv7-linux-androideabi
+            abi: armeabi-v7a
+            other_abi: arm64-v8a
     env:
       ONSTREAM_BACKEND_ORIGIN: ${{ github.event.inputs.backend_origin }}
+      ONSTREAM_TEST_BUILD: '1'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_DEV_STRIP: symbols
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -54,10 +71,10 @@ jobs:
             "cmdline-tools;latest"
           echo "NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
 
-      - name: Set up Rust Android targets
+      - name: Set up Rust Android target
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android, armv7-linux-androideabi
+          targets: ${{ matrix.rust_target }}
 
       - name: Install JavaScript dependencies
         run: npm ci
@@ -65,29 +82,39 @@ jobs:
       - name: Initialize Android project
         run: npx tauri android init --ci
 
-      - name: Verify Tauri global bridge is enabled
+      - name: Verify Android minimum and native bridge
         run: |
-          node -e 'const config = require("./src-tauri/tauri.conf.json"); if (config.app?.withGlobalTauri !== true) throw new Error("Tauri global bridge must be enabled");'
+          node -e 'const config = require("./src-tauri/tauri.conf.json"); if (config.app?.withGlobalTauri !== true) throw new Error("Tauri global bridge must be enabled"); if (config.bundle?.android?.minSdkVersion !== 24) throw new Error("Android minimum SDK must remain 24");'
 
-      - name: Build API 24 dual-ABI install-test APK
-        run: npx tauri android build --apk --debug --target aarch64 --target armv7
+      - name: Build ${{ matrix.label }} API 24 test APK
+        run: npx tauri android build --apk --debug --target ${{ matrix.tauri_target }}
 
-      - name: Verify APK minimum API and native ABIs
+      - name: Verify test mode, minimum API, and single ABI
+        id: verify
         run: |
-          APK_FILE=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*universal*.apk' -print -quit)
-          test -n "$APK_FILE"
+          grep -F 'testBuild: true' dist/app-config.js
+          grep -F 'onstream_test_mode' dist/onstream-client.js
+          mapfile -t APK_FILES < <(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*.apk' | sort)
+          if [[ "${#APK_FILES[@]}" -ne 1 ]]; then
+            printf 'Expected exactly one APK for ${{ matrix.label }}, found %s\n' "${#APK_FILES[@]}"
+            printf '%s\n' "${APK_FILES[@]}"
+            exit 1
+          fi
+          APK_FILE="${APK_FILES[0]}"
           BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK_FILE")
           printf '%s\n' "$BADGING"
           grep -F "sdkVersion:'24'" <<< "$BADGING"
-          grep -F 'arm64-v8a' <<< "$BADGING"
-          grep -F 'armeabi-v7a' <<< "$BADGING"
-          unzip -l "$APK_FILE" | grep -F 'lib/arm64-v8a/libapp_lib.so'
-          unzip -l "$APK_FILE" | grep -F 'lib/armeabi-v7a/libapp_lib.so'
+          unzip -Z1 "$APK_FILE" | grep -Fx "lib/${{ matrix.abi }}/libapp_lib.so"
+          if unzip -Z1 "$APK_FILE" | grep -Fx "lib/${{ matrix.other_abi }}/libapp_lib.so"; then
+            echo "The ${{ matrix.label }} APK unexpectedly includes the other ABI."
+            exit 1
+          fi
+          echo "apk_path=$APK_FILE" >> "$GITHUB_OUTPUT"
 
-      - name: Upload install-test APK artifact (no public release)
+      - name: Upload ${{ matrix.label }} test APK (no public release)
         uses: actions/upload-artifact@v4
         with:
-          name: onstream-android-test-apk-${{ github.run_number }}
-          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          name: onstream-test-${{ matrix.abi }}-api24-${{ github.run_number }}
+          path: ${{ steps.verify.outputs.apk_path }}
           if-no-files-found: error
           retention-days: 3

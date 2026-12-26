@@ -38,7 +38,7 @@ function profileHeader(overrides = {}) {
   return { 'x-onstream-client-profile': clientProfileHeader(overrides) };
 }
 
-test('runtime routing and signed API require the allowlisted Google token and validated Android profile', async (t) => {
+test('runtime routing, signed API and temporary test-marker access validate their boundaries', async (t) => {
   const gatewaySecret = 'runtime-test-gateway-secret';
   const seen = [];
   let configRequestCount = 0;
@@ -145,6 +145,18 @@ test('runtime routing and signed API require the allowlisted Google token and va
     assert.equal(JSON.stringify(bootstrap.body).includes('must-not-be-used'), false);
   }
   assert.equal(configRequestCount, 1, 'concurrent bootstrap requests share one config fetch');
+  const savedGoogleClientId = config.googleOAuth.clientId;
+  try {
+    config.googleOAuth.clientId = '';
+    const testModeBootstrap = await get('/api/bootstrap?onstream_test_mode=1', {});
+    assert.equal(testModeBootstrap.status, 200);
+    assert.equal(testModeBootstrap.body.auth.googleConfigured, false);
+    assert.equal(testModeBootstrap.body.ready, true, 'test build can start without Google OAuth configured');
+    const normalBootstrapWithoutGoogle = await get('/api/bootstrap', {});
+    assert.equal(normalBootstrapWithoutGoogle.body.ready, false, 'normal builds still require Google OAuth readiness');
+  } finally {
+    config.googleOAuth.clientId = savedGoogleClientId;
+  }
   const runtime = await loadRuntimeConfig();
   assert.equal(runtime.configBaseUrl, `http://127.0.0.1:${mockPort}`);
   assert.equal(NATIVE_RUNTIME_BFF_BASE_URL, 'https://api6.aoneroom.com');
@@ -164,14 +176,40 @@ test('runtime routing and signed API require the allowlisted Google token and va
   const authStart = await post('/api/auth/google/start', authStartBody, profileHeader());
   assert.equal(authStart.status, 200);
   assert.equal(new URL(authStart.body.authorizationUrl).searchParams.get('client_id'), process.env.GOOGLE_CLIENT_ID);
+  const anonymous = await get('/api/catalog/search?provider=authorized-upstream&query=anonymous', profileHeader());
+  assert.equal(anonymous.status, 401);
+  assert.match(anonymous.body.error.message, /token/i);
+  const testModeMissingProfile = await get('/api/catalog/search?provider=authorized-upstream&query=missing-profile&onstream_test_mode=1', {});
+  assert.equal(testModeMissingProfile.status, 400, 'test mode still requires a validated Android profile');
+  const testModeSearch = await get('/api/catalog/search?provider=authorized-upstream&query=Dynamic%20Title&onstream_test_mode=1', profileHeader());
+  assert.equal(testModeSearch.status, 200, 'marked test build can search without a bearer token');
+  assert.equal(testModeSearch.body.results[0].title, 'Dynamic Title');
+  const testModeBrowsePaths = [
+    '/api/catalog/trending?provider=authorized-upstream&onstream_test_mode=1',
+    '/api/catalog/discover?provider=authorized-upstream&onstream_test_mode=1',
+    '/api/catalog/recommendations/7123456789?provider=authorized-upstream&onstream_test_mode=1',
+    '/api/catalog/suggest?keyword=test&onstream_test_mode=1',
+    '/api/catalog/season-info/7123456789?onstream_test_mode=1',
+    '/api/catalog/genres?provider=tmdb&onstream_test_mode=1',
+  ];
+  for (const path of testModeBrowsePaths) {
+    const response = await get(path, profileHeader());
+    assert.notEqual(response.status, 401, `${path} passes the temporary test-mode auth gate`);
+  }
+  const testModeWithInvalidToken = await get('/api/catalog/search?provider=authorized-upstream&query=invalid-token&onstream_test_mode=1', {
+    authorization: 'Bearer invalid-token', ...profileHeader(),
+  });
+  assert.equal(testModeWithInvalidToken.status, 401, 'an invalid supplied token does not activate the bypass');
+  const anonymousDetail = await get('/api/catalog/detail/7123456789?provider=authorized-upstream&onstream_test_mode=0', profileHeader());
+  assert.equal(anonymousDetail.status, 401, 'unmarked detail requests remain authenticated');
+  const testModeDownloads = await get('/api/downloads?onstream_test_mode=1', profileHeader());
+  assert.equal(testModeDownloads.status, 401, 'download management remains authenticated');
+  const testModeAuthVerify = await get('/api/auth/verify?onstream_test_mode=1', profileHeader());
+  assert.equal(testModeAuthVerify.status, 401, 'session/security routes remain authenticated');
   const exchangeMissingProfile = await post('/api/auth/google/exchange', { handoff: 'x', handoffVerifier: 'V'.repeat(43) });
   assert.equal(exchangeMissingProfile.status, 400);
   const removedTokenEndpoint = await post('/api/auth/token', {});
   assert.equal(removedTokenEndpoint.status, 404);
-
-  const anonymous = await get('/api/catalog/search?provider=authorized-upstream&query=anonymous', profileHeader());
-  assert.equal(anonymous.status, 401);
-  assert.match(anonymous.body.error.message, /token/i);
   const wrongAccountToken = await issueTestGoogleToken({ email: 'other@example.com' });
   const wrongAccount = await get('/api/catalog/search?provider=authorized-upstream&query=wrong-account', requestHeaders({ token: wrongAccountToken }));
   assert.equal(wrongAccount.status, 403);
@@ -253,6 +291,8 @@ test('runtime routing and signed API require the allowlisted Google token and va
   assert.equal(detail.status, 200);
   assert.equal(detail.body.id, '7123456789');
   assert.equal(detail.body.overview, 'Detail from local test fixture');
+  const testModeDetail = await get('/api/catalog/detail/7123456789?provider=authorized-upstream&mediaType=movie&onstream_test_mode=1', profileHeader());
+  assert.equal(testModeDetail.status, 200, 'marked test build can load details without a bearer token');
   const detailCall = seen.find((item) => item.path.endsWith('/subject-api/get'));
   assert.deepEqual(detailCall.query, { host: 'moviebox.ph', subjectId: '7123456789', se: '0' });
 
@@ -260,6 +300,8 @@ test('runtime routing and signed API require the allowlisted Google token and va
   assert.equal(playback.status, 200);
   assert.equal(playback.body.best.url, 'https://cdn.example/movie.mp4');
   assert.equal(playback.body.best.type, 'mp4');
+  const testModePlayback = await get('/api/streams/resolve?id=7123456789&provider=authorized-upstream&quality=720p&onstream_test_mode=1', profileHeader());
+  assert.equal(testModePlayback.status, 200, 'marked test build can resolve playback without a bearer token');
   const playInfoCall = seen.find((item) => item.path.endsWith('/subject-api/play-info'));
   assert.deepEqual(playInfoCall.query, { host: 'moviebox.ph', subjectId: '7123456789' });
   const resourceCall = seen.find((item) => item.path.endsWith('/subject-api/resource'));
@@ -270,6 +312,10 @@ test('runtime routing and signed API require the allowlisted Google token and va
   const subtitles = await get('/api/subtitles?id=7123456789&streamId=stream-1');
   assert.equal(subtitles.status, 200);
   assert.equal(subtitles.body.tracks[0].url, 'https://cdn.example/captions.vtt');
+  const testModeSubtitles = await get('/api/subtitles?id=7123456789&streamId=stream-1&onstream_test_mode=1', profileHeader());
+  assert.equal(testModeSubtitles.status, 200, 'marked test build can load playback subtitles without a bearer token');
+  const testModeProxy = await get('/api/media/proxy?onstream_test_mode=1', profileHeader());
+  assert.equal(testModeProxy.status, 400, 'test marker passes auth but proxy configuration checks still run');
   const captionsCall = seen.find((item) => item.path.endsWith('/subject-api/get-stream-captions'));
   assert.deepEqual(captionsCall.query, { host: 'moviebox.ph', subjectId: '7123456789', streamId: 'stream-1' });
 

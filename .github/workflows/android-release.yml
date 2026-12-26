@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       ONSTREAM_BACKEND_ORIGIN: ${{ github.event.inputs.backend_origin || vars.ONSTREAM_BACKEND_ORIGIN }}
+      ONSTREAM_TEST_BUILD: '0'
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -74,6 +75,11 @@ jobs:
 
       - name: Build API 24 dual-ABI install-test APK
         run: npx tauri android build --apk --debug --target aarch64 --target armv7
+
+      - name: Verify release bundle keeps Google sign-in enabled
+        run: |
+          grep -F 'testBuild: false' dist/app-config.js
+          grep -F 'Continue with Google' dist/onstream-client.js
 
       - name: Verify APK minimum API and native ABIs
         run: |

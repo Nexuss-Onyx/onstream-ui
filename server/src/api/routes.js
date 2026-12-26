@@ -22,6 +22,9 @@ const router = express.Router();
 const hosted = Boolean(process.env.VERCEL) || config.env === 'production';
 const googleStartLimiter = createRateLimiter({ limit: 8, windowMs: 60_000 });
 const proxyLimiter = createRateLimiter({ limit: 20, windowMs: 60_000 });
+const testModeApiLimiter = createRateLimiter({ limit: 120, windowMs: 60_000 });
+// TEMPORARY: flip to false after the no-login Android end-to-end test is verified.
+const TEMPORARY_TEST_MODE_AUTH_BYPASS = true;
 
 const cached = (key, fn) => cache.getOrSet(key, config.cacheTtlSeconds * 1000, fn).then((r) => r.value);
 const pickProvider = (id) => (id ? getProvider(id) : catalogProviders()[0])
@@ -37,6 +40,24 @@ function noStore(req, res, next) {
   res.setHeader('referrer-policy', 'no-referrer');
   res.setHeader('x-content-type-options', 'nosniff');
   next();
+}
+
+function isTemporaryTestModeRequest(req) {
+  return TEMPORARY_TEST_MODE_AUTH_BYPASS
+    && req.query.onstream_test_mode === '1'
+    && !req.headers.authorization;
+}
+
+function userFacingAuth(requiredScopes) {
+  const requireAuth = authMiddleware(requiredScopes);
+  return (req, res, next) => {
+    if (!isTemporaryTestModeRequest(req)) return requireAuth(req, res, next);
+    return noStore(req, res, () => testModeApiLimiter(req, res, next));
+  };
+}
+
+function userFacingProxyRateLimit(req, res, next) {
+  return isTemporaryTestModeRequest(req) ? next() : proxyLimiter(req, res, next);
 }
 
 function requireClientProfile(req, res, next) {
@@ -115,14 +136,14 @@ router.get('/bootstrap', async (req, res, next) => {
     const googleConfigured = googleAuthReady();
     res.json({
       ...upstream,
-      ready: Boolean(upstream.ready && googleConfigured),
+      ready: Boolean(upstream.ready && (googleConfigured || isTemporaryTestModeRequest(req))),
       auth: { googleConfigured },
     });
   } catch (e) { next(e); }
 });
 
-// --- Catalog: every read requires the Google access scope and a fresh validated device profile ---
-router.get('/catalog/trending', authMiddleware('catalog:read'), requireClientProfile, async (req, res, next) => {
+// --- Catalog: test-marker access is temporary; every request still needs a validated Android profile ---
+router.get('/catalog/trending', userFacingAuth('catalog:read'), requireClientProfile, async (req, res, next) => {
   try {
     const { mediaType = 'all', timeWindow = 'week', provider } = req.query;
     const p = pickProvider(provider);
@@ -134,7 +155,7 @@ router.get('/catalog/trending', authMiddleware('catalog:read'), requireClientPro
   } catch (e) { next(e); }
 });
 
-router.get('/catalog/discover', authMiddleware('catalog:read'), requireClientProfile, async (req, res, next) => {
+router.get('/catalog/discover', userFacingAuth('catalog:read'), requireClientProfile, async (req, res, next) => {
   try {
     const { mediaType = 'movie', provider, sortBy, genreId, year, withRating } = req.query;
     const p = pickProvider(provider);
@@ -146,7 +167,7 @@ router.get('/catalog/discover', authMiddleware('catalog:read'), requireClientPro
   } catch (e) { next(e); }
 });
 
-router.get('/catalog/search', authMiddleware('catalog:read'), requireClientProfile, async (req, res, next) => {
+router.get('/catalog/search', userFacingAuth('catalog:read'), requireClientProfile, async (req, res, next) => {
   try {
     const { query, mediaType = 'multi', provider } = req.query;
     if (!query || !String(query).trim()) throw badRequest('query is required');
@@ -171,7 +192,7 @@ router.get('/catalog/search', authMiddleware('catalog:read'), requireClientProfi
   } catch (e) { next(e); }
 });
 
-router.get('/catalog/detail/:id', authMiddleware('catalog:read'), requireClientProfile, async (req, res, next) => {
+router.get('/catalog/detail/:id', userFacingAuth('catalog:read'), requireClientProfile, async (req, res, next) => {
   try {
     const { id } = req.params;
     const { mediaType = 'movie', provider } = req.query;
@@ -183,7 +204,7 @@ router.get('/catalog/detail/:id', authMiddleware('catalog:read'), requireClientP
   } catch (e) { next(e); }
 });
 
-router.get('/catalog/recommendations/:id', authMiddleware('catalog:read'), requireClientProfile, async (req, res, next) => {
+router.get('/catalog/recommendations/:id', userFacingAuth('catalog:read'), requireClientProfile, async (req, res, next) => {
   try {
     const { id } = req.params;
     const { mediaType = 'movie', provider } = req.query;
@@ -196,7 +217,7 @@ router.get('/catalog/recommendations/:id', authMiddleware('catalog:read'), requi
   } catch (e) { next(e); }
 });
 
-router.get('/catalog/suggest', authMiddleware('catalog:read'), requireClientProfile, async (req, res, next) => {
+router.get('/catalog/suggest', userFacingAuth('catalog:read'), requireClientProfile, async (req, res, next) => {
   try {
     const { keyword, limit = 10 } = req.query;
     if (!keyword) throw badRequest('keyword is required');
@@ -208,7 +229,7 @@ router.get('/catalog/suggest', authMiddleware('catalog:read'), requireClientProf
   } catch (e) { next(e); }
 });
 
-router.get('/catalog/season-info/:id', authMiddleware('catalog:read'), requireClientProfile, async (req, res, next) => {
+router.get('/catalog/season-info/:id', userFacingAuth('catalog:read'), requireClientProfile, async (req, res, next) => {
   try {
     if (!config.upstream.runtimeConfigEnabled && (!upstreamProvider.ready() || !config.upstream.catalogPaths.seasonInfo)) {
       throw providerNotConfigured('season-info', 'No runtime-config or operator-configured season-info path is available');
@@ -218,7 +239,7 @@ router.get('/catalog/season-info/:id', authMiddleware('catalog:read'), requireCl
   } catch (e) { next(e); }
 });
 
-router.get('/catalog/genres', authMiddleware('catalog:read'), requireClientProfile, async (req, res, next) => {
+router.get('/catalog/genres', userFacingAuth('catalog:read'), requireClientProfile, async (req, res, next) => {
   try {
     const { mediaType = 'movie', provider = 'tmdb' } = req.query;
     const p = getProvider(provider) || getProvider('tmdb');
@@ -228,8 +249,8 @@ router.get('/catalog/genres', authMiddleware('catalog:read'), requireClientProfi
   } catch (e) { next(e); }
 });
 
-// --- Playback resolution ---
-router.get('/streams/resolve', authMiddleware('playback:resolve'), requireClientProfile, async (req, res, next) => {
+// --- Playback resolution: available only through the temporary marked test build or signed access ---
+router.get('/streams/resolve', userFacingAuth('playback:resolve'), requireClientProfile, async (req, res, next) => {
   try {
     const { id, provider, season, episode, quality, purpose } = req.query;
     const data = await cached(`streams:${profileCacheKey(req)}:${id}:${provider}:${season}:${episode}:${quality}:${purpose}`,
@@ -243,7 +264,7 @@ router.get('/streams/resolve', authMiddleware('playback:resolve'), requireClient
   } catch (e) { next(e); }
 });
 
-router.get('/subtitles', authMiddleware('playback:read'), requireClientProfile, async (req, res, next) => {
+router.get('/subtitles', userFacingAuth('playback:read'), requireClientProfile, async (req, res, next) => {
   try {
     const { id, streamId, resourceId, season, episode, provider } = req.query;
     res.json(await cached(`subs:${profileCacheKey(req)}:${id}:${streamId}:${resourceId}:${season}:${episode}`,
@@ -261,7 +282,7 @@ router.post('/subtitles/convert', async (req, res, next) => {
 });
 
 // --- Range-capable media proxy / download ---
-router.all('/media/proxy', proxyLimiter, authMiddleware('media:proxy'), requireClientProfile, async (req, res, next) => {
+router.all('/media/proxy', userFacingProxyRateLimit, userFacingAuth('media:proxy'), requireClientProfile, async (req, res, next) => {
   try {
     validateHttpMethod(req.method);
     if (!config.proxyEnabled) throw badRequest('Proxy is disabled');
