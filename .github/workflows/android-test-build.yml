@@ -1,0 +1,93 @@
+name: Android APK test build
+
+on:
+  workflow_dispatch:
+    inputs:
+      backend_origin:
+        description: HTTPS origin of the live OnStream Vercel deployment
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-test-apk:
+    name: Build API 24 universal Android test APK
+    runs-on: ubuntu-24.04
+    env:
+      ONSTREAM_BACKEND_ORIGIN: ${{ github.event.inputs.backend_origin }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate deployed backend origin
+        run: |
+          test -n "$ONSTREAM_BACKEND_ORIGIN" || { echo "backend_origin is required"; exit 1; }
+          node -e 'const u = new URL(process.env.ONSTREAM_BACKEND_ORIGIN); if (u.protocol !== "https:" || u.pathname !== "/" || u.search || u.hash || u.username || u.password) throw new Error("backend_origin must be an HTTPS origin only");'
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android build packages
+        run: |
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager --install \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.2.12479018" \
+            "cmdline-tools;latest"
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+
+      - name: Set up Rust Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, armv7-linux-androideabi
+
+      - name: Install JavaScript dependencies
+        run: npm ci
+
+      - name: Initialize Android project
+        run: npx tauri android init --ci
+
+      - name: Verify Tauri global bridge is enabled
+        run: |
+          node -e 'const config = require("./src-tauri/tauri.conf.json"); if (config.app?.withGlobalTauri !== true) throw new Error("Tauri global bridge must be enabled");'
+
+      - name: Build API 24 dual-ABI install-test APK
+        run: npx tauri android build --apk --debug --target aarch64 --target armv7
+
+      - name: Verify APK minimum API and native ABIs
+        run: |
+          APK_FILE=$(find src-tauri/gen/android/app/build/outputs/apk -type f -name '*universal*.apk' -print -quit)
+          test -n "$APK_FILE"
+          BADGING=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$APK_FILE")
+          printf '%s\n' "$BADGING"
+          grep -F "sdkVersion:'24'" <<< "$BADGING"
+          grep -F 'arm64-v8a' <<< "$BADGING"
+          grep -F 'armeabi-v7a' <<< "$BADGING"
+          unzip -l "$APK_FILE" | grep -F 'lib/arm64-v8a/libapp_lib.so'
+          unzip -l "$APK_FILE" | grep -F 'lib/armeabi-v7a/libapp_lib.so'
+
+      - name: Upload install-test APK artifact (no public release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: onstream-android-test-apk-${{ github.run_number }}
+          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+          retention-days: 3
